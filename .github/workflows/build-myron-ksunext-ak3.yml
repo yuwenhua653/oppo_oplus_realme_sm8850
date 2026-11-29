@@ -1,5 +1,5 @@
 name: Myron runtime fixes kernel and module qualification
-run-name: Myron 900fb856 runtime fixes + KernelSU Next / matched in-tree modules
+run-name: Myron 900fb856 runtime fixes + KernelSU Next / all native modules
 
 on:
   workflow_dispatch:
@@ -244,7 +244,65 @@ jobs:
           Path('logs/exported-crc-check.txt').write_text(f'Compared {len(old)} baseline exports; changed/missing: {len(changed)}\n' + '\n'.join(changed))
           assert not changed, 'KernelSU changes existing exported CRCs; do not package for existing DLKM'
           PY
-      - name: Validate and retain the matched in-tree outputs
+      - name: Build all native external module groups
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 'https://raw.githubusercontent.com/yuwenhua653/android_device_xiaomi_myron/83bb1e170ff8755205bb436ca21ca4967002fc41/kernel/BoardConfigKernel.mk' -o logs/BoardConfigKernel.mk
+          python3 - <<'PYGROUPS'
+          from pathlib import Path
+          text = Path('logs/BoardConfigKernel.mk').read_text()
+          groups = text.split('TARGET_KERNEL_EXT_MODULES := ', 1)[1].split('\n\n', 1)[0].replace('\\', '').split()
+          assert len(groups) == 25 and len(set(groups)) == 25
+          assert all(not g.startswith('/') and '..' not in g.split('/') for g in groups)
+          Path('logs/external-groups.txt').write_text('\n'.join(groups) + '\n')
+          PYGROUPS
+          while IFS= read -r group; do
+            echo "Building external group: $group"
+            module_dir="$GITHUB_WORKSPACE/kernel/xiaomi/sm8850-modules/$group"
+            test -f "$module_dir/Kbuild"
+            # Standard standalone Kbuild; use the native Canoe Kbuild rules.
+            make -C kernel/xiaomi/sm8850 O="$GITHUB_WORKSPACE/out" \
+              M="$module_dir" -j4 modules 2>&1 | tee "logs/external-${group//\//_}.log"
+            test -s "$module_dir/modules.order"
+            test -f "$module_dir/Module.symvers"
+          done < logs/external-groups.txt
+      - name: Validate all module versions and BTF
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 'https://raw.githubusercontent.com/yuwenhua653/android_kernel_xiaomi_sm8850/fdd7d9b99d979fc26e762525ab99f8992f0dd4dd/android/myron-native/check_module_btf.c' -o logs/check_module_btf.c
+          gcc -g -O1 -fsanitize=undefined -I kernel/xiaomi/sm8850/tools/lib/bpf \
+            -I kernel/xiaomi/sm8850/tools/include/uapi logs/check_module_btf.c \
+            "$RUNNER_TEMP/myron-btf-host/libbpf/libbpf.a" -lelf -lz -o "$RUNNER_TEMP/check-module-btf"
+          python3 - <<'PYMODULES'
+          from pathlib import Path
+          import os, subprocess
+          workspace = Path.cwd()
+          groups = Path('logs/external-groups.txt').read_text().splitlines()
+          roots = [workspace/'kernel/xiaomi/sm8850-modules'/g for g in groups]
+          args = ['python3', 'kernel/xiaomi/sm8850/android/myron-native/check_module_versions.py', '--kernel-out', 'out', '--json', 'logs/all-module-validation.json']
+          for root in roots:
+              args += ['--external-out', str(root)]
+          subprocess.run(args, check=True)
+          modules = []
+          external_files = []
+          for root in [workspace/'out', *roots]:
+              for name in (root/'modules.order').read_text().splitlines():
+                  path = Path(name).with_suffix('.ko')
+                  path = path if path.is_absolute() else root/path
+                  modules.append(str(path))
+                  if root != workspace/'out':
+                      external_files.append(str(path.relative_to(workspace)))
+              if root != workspace/'out':
+                  external_files.extend(str((root/n).relative_to(workspace)) for n in ('Module.symvers', 'modules.order'))
+          assert len(modules) == 428, f'Unexpected module set: {len(modules)}'
+          # This parse reads .BTF.base and performs actual host relocation.
+          with open('logs/all-module-btf-check.txt', 'w') as log:
+              subprocess.run([os.environ['RUNNER_TEMP']+'/check-module-btf', 'out/vmlinux', *modules], stdout=log, stderr=subprocess.STDOUT, check=True)
+          Path('logs/external-artifact-files.txt').write_text('\n'.join(external_files)+'\n')
+          PYMODULES
+          cat logs/all-module-btf-check.txt
+          git -C kernel/xiaomi/sm8850-modules diff --exit-code
+      - name: Retain the matched qualification outputs
         run: |
           set -euo pipefail
           test -s out/Module.symvers
@@ -258,8 +316,9 @@ jobs:
           tar -czf dist/myron-runtime-in-tree-NOT-FLASHABLE.tar.gz -C out \
             arch/arm64/boot/Image vmlinux Module.symvers modules.order .config \
             -T "$GITHUB_WORKSPACE/logs/module-files.txt"
+          tar -czf dist/myron-runtime-external-NOT-FLASHABLE.tar.gz -T logs/external-artifact-files.txt
           sha256sum dist/* > dist/SHA256SUMS
-          echo 'Qualification only: in-tree modules and Image. External modules, DTB/DTBO and final ROM partitions still require the normal matched build. This artifact is not flashable.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Qualification only: Image and all native in-tree/external modules. DTB/DTBO and final ROM partitions still require the normal matched build. These archives are not flashable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload matched qualification outputs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
