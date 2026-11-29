@@ -1,5 +1,5 @@
 name: Myron runtime fixes kernel and module qualification
-run-name: Myron 900fb856 runtime fixes + KernelSU Next / all native modules
+run-name: Myron c440c7a4 PMIC thermal fixes + KernelSU Next / all native modules
 
 on:
   workflow_dispatch:
@@ -31,7 +31,7 @@ jobs:
       LLVM_IAS: '1'
       KBUILD_BUILD_USER: build-user
       KBUILD_BUILD_HOST: build-host
-      KERNEL_COMMIT: 900fb85637e43d6d8fbc886443bd7187a19cd65a
+      KERNEL_COMMIT: c440c7a4a18b9e9a2063d63e8130b8eeec204873
       KSU_COMMIT: 4c706b5938665866ebe16944a481a7b91e3396af
       AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
       AK3_ARM64_COMMIT: cc7d2cee9b1b4298f6ab8666eb4486dea342748c
@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 900fb85637e43d6d8fbc886443bd7187a19cd65a
+          ref: c440c7a4a18b9e9a2063d63e8130b8eeec204873
           path: kernel/xiaomi/sm8850
           persist-credentials: false
       - name: Checkout module headers used by the kernel
@@ -186,13 +186,14 @@ jobs:
           assert 'CONFIG_RUST_INLINE_HELPERS=y\n' not in config
           PYCONFIG
           make -s -C kernel/xiaomi/sm8850 O="$GITHUB_WORKSPACE/out" kernelrelease > logs/kernelrelease.txt
-          grep -Fxq '6.12.118-g900fb85637e4-yuzuli' logs/kernelrelease.txt
+          grep -Fxq '6.12.118-gc440c7a4a18b-yuzuli' logs/kernelrelease.txt
       - name: Exercise runtime fixes before the production build
         run: |
           set -euo pipefail
           cd kernel/xiaomi/sm8850
           python3 android/myron-native/tests/test_telemetry_probe.py --kernel-root .
           python3 android/myron-native/tests/test_btf_rebuild.py
+          python3 android/myron-native/tests/test_spmi_temp_alarm.py --kernel-root .
           mkdir -p "$RUNNER_TEMP/myron-btf-host"
           make -C tools/bpf/resolve_btfids OUTPUT="$RUNNER_TEMP/myron-btf-host/" -j4
           gcc -g -O1 -fsanitize=undefined -I tools/lib/bpf -I tools/include/uapi \
