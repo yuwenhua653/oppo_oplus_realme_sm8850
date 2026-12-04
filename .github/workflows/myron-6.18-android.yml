@@ -91,6 +91,14 @@ jobs:
           test "$(make -s O="$out" kernelrelease)" = 6.18.32-myron-android
           sha256sum "$out/arch/arm64/boot/Image"
 
+      - name: Upload the compiled Image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: myron-6.18.32-android-v13-Image
+          path: out/arch/arm64/boot/Image
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Boot the built Image to an ARM64 init
         run: |
           set -euo pipefail
@@ -127,15 +135,7 @@ jobs:
           printf '%s\n' 'dir /dev 0755 0 0' 'nod /dev/console 0600 0 0 c 5 1' 'nod /dev/ttyAMA0 0600 0 0 c 204 64' "file /init $RUNNER_TEMP/vm-init 0755 0 0" > vm.list
           "$RUNNER_TEMP/gen_init_cpio" vm.list | gzip -n > vm.cpio.gz
           result=0
-          timeout 240 qemu-system-aarch64 -M virt,gic-version=3 -cpu max -smp 2 -m 2048 -display none -monitor none -serial stdio -no-reboot -kernel out/arch/arm64/boot/Image -initrd vm.cpio.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/init panic=1' > vm.log 2>&1 || result=$?
+          timeout 240 qemu-system-aarch64 -no-user-config -nodefaults -nic none -M virt,gic-version=3 -cpu max -smp 2 -m 2048 -display none -monitor none -serial stdio -no-reboot -kernel out/arch/arm64/boot/Image -initrd vm.cpio.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/init panic=1' > vm.log 2>&1 || result=$?
           tail -45 vm.log
           grep -F 'MYRON_ARM64_INIT_OK' vm.log || { echo "QEMU exit $result"; exit 1; }
           if grep -q 'Kernel panic - not syncing' vm.log; then exit 1; fi
-
-      - name: Upload the compiled Image
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: myron-6.18.32-android-v13-Image
-          path: out/arch/arm64/boot/Image
-          if-no-files-found: error
-          retention-days: 14
