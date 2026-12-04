@@ -1,0 +1,141 @@
+name: Compile myron Android 6.18
+
+on:
+  push:
+    branches: ["codex/myron-6.18-android-build"]
+    paths: [".github/workflows/myron-6.18-android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ARCH: arm64
+      LLVM: "1"
+      LOCALVERSION: ""
+      RUSTC: /bin/false
+      BINDGEN: /bin/false
+      KBUILD_BUILD_VERSION: "13"
+    steps:
+      - name: Check out the public kernel revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yuwenhua653/android_kernel_xiaomi_sm8850
+          ref: 552e97bd085f70ab82c89450f61298bb3b10e2e5
+          persist-credentials: false
+          path: kernel
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bc bison flex libelf-dev libdw-dev libssl-dev zlib1g-dev libzstd-dev libcap-dev libbpf-dev cmake pkg-config cpio qemu-system-arm
+          git init -q dwarves
+          git -C dwarves remote add origin https://github.com/acmel/dwarves.git
+          git -C dwarves fetch -q --depth=1 origin 52e071dbb1b6886471bf2c90eab95de89c5b3e0d
+          git -C dwarves checkout -q --detach FETCH_HEAD
+          git -C dwarves submodule update --init --depth=1
+          cmake -S dwarves -B dwarves-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/pahole"
+          cmake --build dwarves-build -j "$(nproc)"
+          cmake --install dwarves-build
+          echo "$RUNNER_TEMP/pahole/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/pahole/lib64:$RUNNER_TEMP/pahole/lib" >> "$GITHUB_ENV"
+
+      - name: Fetch the Android compiler specified in the kernel source
+        run: |
+          set -euo pipefail
+          source kernel/build.config.constants
+          dir="clang-$CLANG_VERSION"
+          git init -q clang-host
+          git -C clang-host remote add origin https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86
+          git -C clang-host config remote.origin.promisor true
+          git -C clang-host config remote.origin.partialclonefilter blob:none
+          git -C clang-host sparse-checkout init --cone
+          git -C clang-host sparse-checkout set "$dir"
+          for ref in main-kernel-2026 main-kernel android-latest-release main; do
+            echo "Looking for $dir on $ref"
+            if ! git -C clang-host fetch --filter=blob:none --depth=1 origin "refs/heads/$ref"; then continue; fi
+            if ! git -C clang-host cat-file -e "FETCH_HEAD:$dir/bin/clang" 2>/dev/null; then continue; fi
+            git -C clang-host checkout -q --detach FETCH_HEAD
+            if "clang-host/$dir/bin/clang" --version | grep -F "$CLANG_VERSION"; then
+              git -C clang-host rev-parse HEAD
+              echo "$PWD/clang-host/$dir/bin" >> "$GITHUB_PATH"
+              exit 0
+            fi
+          done
+          echo "Missing Android $dir" >&2
+          exit 1
+
+      - name: Configure and compile the ARM64 Image
+        run: |
+          set -euo pipefail
+          pahole --version
+          clang --version
+          out="$PWD/out"
+          cd kernel
+          make O="$out" gki_defconfig
+          profiles=(early ufs-recovery screen-log screen-direct screen-handoff screen-ufs-init recovery-usb2 recovery-ui android android-status)
+          fragments=()
+          for profile in "${profiles[@]}"; do fragments+=("arch/arm64/configs/vendor/myron-$profile.config"); done
+          scripts/kconfig/merge_config.sh -m -O "$out" "$out/.config" "${fragments[@]}"
+          make O="$out" olddefconfig
+          grep -Fx 'CONFIG_QCOM_CANOE_SMCINVOKE=y' "$out/.config"
+          grep -Fx 'CONFIG_QCOM_INLINE_CRYPTO_ENGINE=y' "$out/.config"
+          grep -Fx 'CONFIG_DM_DEFAULT_KEY=y' "$out/.config"
+          grep -F 'qcom_ice.use_wrapped_keys=1' "$out/.config"
+          make -j"$(nproc)" O="$out" Image
+          test "$(make -s O="$out" kernelrelease)" = 6.18.32-myron-android
+          sha256sum "$out/arch/arm64/boot/Image"
+
+      - name: Boot the built Image to an ARM64 init
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/smoke.S" <<'ASM'
+          .text
+          .global _start
+          _start:
+              mov x0, #-100
+              adr x1, tty
+              mov x2, #1
+              mov x3, #0
+              mov x8, #56
+              svc #0
+              tbnz x0, #63, halt
+              adr x1, marker
+              mov x2, #(end-marker)
+              mov x8, #64
+              svc #0
+          halt:
+              ldr w0, =0xfee1dead
+              ldr w1, =0x28121969
+              ldr w2, =0x4321fedc
+              mov x3, #0
+              mov x8, #142
+              svc #0
+          1:  wfe
+              b 1b
+          tty: .asciz "/dev/ttyAMA0"
+          marker: .ascii "MYRON_ARM64_INIT_OK\n"
+          end:
+          ASM
+          clang --target=aarch64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start "$RUNNER_TEMP/smoke.S" -o "$RUNNER_TEMP/vm-init"
+          cc -O2 kernel/usr/gen_init_cpio.c -o "$RUNNER_TEMP/gen_init_cpio"
+          printf '%s\n' 'dir /dev 0755 0 0' 'nod /dev/console 0600 0 0 c 5 1' 'nod /dev/ttyAMA0 0600 0 0 c 204 64' "file /init $RUNNER_TEMP/vm-init 0755 0 0" > vm.list
+          "$RUNNER_TEMP/gen_init_cpio" vm.list | gzip -n > vm.cpio.gz
+          result=0
+          timeout 240 qemu-system-aarch64 -M virt,gic-version=3 -cpu max -smp 2 -m 2048 -display none -monitor none -serial stdio -no-reboot -kernel out/arch/arm64/boot/Image -initrd vm.cpio.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/init panic=1' > vm.log 2>&1 || result=$?
+          tail -45 vm.log
+          grep -F 'MYRON_ARM64_INIT_OK' vm.log || { echo "QEMU exit $result"; exit 1; }
+          if grep -q 'Kernel panic - not syncing' vm.log; then exit 1; fi
+
+      - name: Upload the compiled Image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: myron-6.18.32-android-v13-Image
+          path: out/arch/arm64/boot/Image
+          if-no-files-found: error
+          retention-days: 14
