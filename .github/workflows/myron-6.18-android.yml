@@ -19,13 +19,21 @@ jobs:
       LOCALVERSION: ""
       RUSTC: /bin/false
       BINDGEN: /bin/false
-      KBUILD_BUILD_VERSION: "13"
+      KBUILD_BUILD_VERSION: "14"
     steps:
+      - name: Check out the module packaging and boot test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: ci
+          sparse-checkout: .github/scripts/myron-6.18
+          sparse-checkout-cone-mode: true
+
       - name: Check out the public kernel revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 552e97bd085f70ab82c89450f61298bb3b10e2e5
+          ref: 6f6b597979093ed0c7a2ecac915176be2a9c0501
           persist-credentials: false
           path: kernel
 
@@ -33,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bc bison flex libelf-dev libdw-dev libssl-dev zlib1g-dev libzstd-dev libcap-dev libbpf-dev cmake pkg-config cpio qemu-system-arm
+          sudo apt-get install -y --no-install-recommends bc bison flex libelf-dev libdw-dev libssl-dev zlib1g-dev libzstd-dev libcap-dev libbpf-dev cmake pkg-config cpio qemu-system-arm erofs-utils kmod
           git init -q dwarves
           git -C dwarves remote add origin https://github.com/acmel/dwarves.git
           git -C dwarves fetch -q --depth=1 origin 52e071dbb1b6886471bf2c90eab95de89c5b3e0d
@@ -87,55 +95,46 @@ jobs:
           grep -Fx 'CONFIG_QCOM_INLINE_CRYPTO_ENGINE=y' "$out/.config"
           grep -Fx 'CONFIG_DM_DEFAULT_KEY=y' "$out/.config"
           grep -F 'qcom_ice.use_wrapped_keys=1' "$out/.config"
+          grep -Fx 'CONFIG_QCOM_SOCINFO=m' "$out/.config"
           make -j"$(nproc)" O="$out" Image
           test "$(make -s O="$out" kernelrelease)" = 6.18.32-myron-android
           sha256sum "$out/arch/arm64/boot/Image"
 
-      - name: Upload the compiled Image
+      - name: Build and stage matching signed vendor modules
+        run: |
+          set -euo pipefail
+          out="$PWD/out"
+          installed="$RUNNER_TEMP/install"
+          stage="$RUNNER_TEMP/vendor_dlkm"
+          release="$(make -s -C kernel O="$out" kernelrelease)"
+          make -C kernel -j"$(nproc)" O="$out" modules
+          make -C kernel -j"$(nproc)" O="$out" INSTALL_MOD_PATH="$installed" INSTALL_MOD_STRIP=1 modules_install
+          python3 ci/.github/scripts/myron-6.18/stage-modules.py "$installed" "$stage" "$release"
+          mkdir -p deliver
+          cp "$out/arch/arm64/boot/Image" deliver/Image
+          cp "$stage/lib/modules/modules.load" deliver/modules.load
+          printf '%s\n' '/.* u:object_r:vendor_file:s0' > "$RUNNER_TEMP/contexts"
+          mkfs.erofs -T 0 --all-root --mount-point=/vendor_dlkm --file-contexts="$RUNNER_TEMP/contexts" deliver/vendor_dlkm.erofs "$stage"
+          fsck.erofs --extract deliver/vendor_dlkm.erofs
+          (cd deliver && sha256sum Image vendor_dlkm.erofs modules.load | tee SHA256SUMS)
+
+      - name: Retain the kernel and matching module filesystem
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: myron-6.18.32-android-v13-Image
-          path: out/arch/arm64/boot/Image
+          name: myron-6.18.32-android-v14-build
+          path: deliver
           if-no-files-found: error
           retention-days: 14
 
-      - name: Boot the built Image to an ARM64 init
+      - name: Mount EROFS and load the signed modules on the compiled ARM64 kernel
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/smoke.S" <<'ASM'
-          .text
-          .global _start
-          _start:
-              mov x0, #-100
-              adr x1, tty
-              mov x2, #1
-              mov x3, #0
-              mov x8, #56
-              svc #0
-              tbnz x0, #63, halt
-              adr x1, marker
-              mov x2, #(end-marker)
-              mov x8, #64
-              svc #0
-          halt:
-              ldr w0, =0xfee1dead
-              ldr w1, =0x28121969
-              ldr w2, =0x4321fedc
-              mov x3, #0
-              mov x8, #142
-              svc #0
-          1:  wfe
-              b 1b
-          tty: .asciz "/dev/ttyAMA0"
-          marker: .ascii "MYRON_ARM64_INIT_OK\n"
-          end:
-          ASM
-          clang --target=aarch64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start "$RUNNER_TEMP/smoke.S" -o "$RUNNER_TEMP/vm-init"
+          clang --target=aarch64-linux-gnu -Os -ffreestanding -fno-builtin -fno-stack-protector -nostdlib -static -fuse-ld=lld -Wl,-e,_start ci/.github/scripts/myron-6.18/vm-init.c -o "$RUNNER_TEMP/vm-init"
           cc -O2 kernel/usr/gen_init_cpio.c -o "$RUNNER_TEMP/gen_init_cpio"
-          printf '%s\n' 'dir /dev 0755 0 0' 'nod /dev/console 0600 0 0 c 5 1' 'nod /dev/ttyAMA0 0600 0 0 c 204 64' "file /init $RUNNER_TEMP/vm-init 0755 0 0" > vm.list
+          printf '%s\n' 'dir /dev 0755 0 0' 'dir /sys 0755 0 0' 'dir /vendor_dlkm 0755 0 0' 'nod /dev/console 0600 0 0 c 5 1' 'nod /dev/ttyAMA0 0600 0 0 c 204 64' 'nod /dev/loop0 0600 0 0 b 7 0' "file /init $RUNNER_TEMP/vm-init 0755 0 0" "file /module-image $PWD/deliver/vendor_dlkm.erofs 0444 0 0" > vm.list
           "$RUNNER_TEMP/gen_init_cpio" vm.list | gzip -n > vm.cpio.gz
           result=0
-          timeout 240 qemu-system-aarch64 -no-user-config -nodefaults -nic none -M virt,gic-version=3 -cpu max -smp 2 -m 2048 -display none -monitor none -serial stdio -no-reboot -kernel out/arch/arm64/boot/Image -initrd vm.cpio.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/init panic=1' > vm.log 2>&1 || result=$?
-          tail -45 vm.log
-          grep -F 'MYRON_ARM64_INIT_OK' vm.log || { echo "QEMU exit $result"; exit 1; }
-          if grep -q 'Kernel panic - not syncing' vm.log; then exit 1; fi
+          timeout 240 qemu-system-aarch64 -no-user-config -nodefaults -nic none -M virt,gic-version=3 -cpu max -smp 2 -m 2048 -display none -monitor none -serial stdio -no-reboot -kernel deliver/Image -initrd vm.cpio.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/init module.sig_enforce=1 panic=1' > vm.log 2>&1 || result=$?
+          tail -60 vm.log
+          grep -Fx 'MYRON_V14_SIGNED_DLKM_OK' <(tr -d '\r' < vm.log) || { echo "QEMU exited $result"; exit 1; }
+          ! grep -q 'Kernel panic - not syncing' vm.log
