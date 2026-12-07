@@ -1,0 +1,6 @@
+id=myron_thermal_modules_b5ed8bcc
+name=Myron b5ed8bcc thermal modules
+version=1.0
+versionCode=1
+author=Myron OSS adaptation
+description=Restore six omitted thermal modules for the exact 6.12.118-gb5ed8bcc4a5a-yuzuli test kernel.
