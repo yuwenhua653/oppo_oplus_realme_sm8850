@@ -1,0 +1,48 @@
+from pathlib import Path
+import hashlib, json, shutil, subprocess, sys
+B = Path.cwd()
+K, E = B/'out/kernel', B/'out/external'
+sys.path.insert(0, str(B/'kernel/tools/testing/myron-android/tests'))
+from test_vm import value, check_signed_module_crcs
+norm = lambda x: x.replace('-', '_')
+names = json.loads((B/'myron-v50/baseline-modules.json').read_text())
+assert len(names) == len(set(names)) == 101 and 'camera' not in names
+names += ['camera']
+built = {}
+for root in (K, E):
+    for obj in root.rglob('*.ko'):
+        built.setdefault(norm(obj.stem), []).append(obj)
+graph = B/'out/graph'
+graph.mkdir()
+magic = None
+for name in names:
+    candidates = built.get(name, [])
+    assert len(candidates) == 1, (name, candidates)
+    source = candidates[0]
+    assert norm(value(source, 'name')) == name
+    if magic is None: magic = value(source, 'vermagic')
+    assert value(source, 'vermagic') == magic, name
+    output = graph/(name+'.ko')
+    shutil.copyfile(source, output)
+    subprocess.run(['llvm-strip', '--strip-debug', str(output)], check=True)
+    assert not value(output, 'signer'), name
+order, visiting = [], set()
+def visit(name):
+    if name in order: return
+    assert name in names and name not in visiting, ('missing dependency or cycle', name)
+    visiting.add(name)
+    obj = graph/(name+'.ko')
+    deps = [norm(x) for x in value(obj, 'depends').split(',') if x]
+    mode = None
+    for token in value(obj, 'softdep').split():
+        if token in ('pre:', 'post:'): mode = token
+        elif mode == 'pre:' and norm(token) in names: deps.append(norm(token))
+    for dep in deps: visit(dep)
+    visiting.remove(name)
+    order.append(name)
+for name in names: visit(name)
+assert len(order) == 102
+check_signed_module_crcs(K/'Module.symvers', graph, order)
+(graph/'modules.load').write_text('\n'.join(order)+'\n')
+(graph/'modules.options').write_text('options machine_dlkm myron_tfa_links=1\noptions myron_mca_readonly enable_readonly=1 enable_power_supply=1\n')
+print('PASS 101 fresh v48 provider replacements plus camera, complete dependency/CRC graph')
