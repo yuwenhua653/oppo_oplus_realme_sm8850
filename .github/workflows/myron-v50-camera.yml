@@ -1,5 +1,5 @@
 name: Myron 6.18 v50 camera parent paired build
-run-name: Myron v50 camera parent / v48 configuration / full signed provider rebuild
+run-name: Myron v50 camera parent + SMMU / v48 configuration / full signed provider rebuild
 on:
   push:
     branches: [codex/myron-v50-camera]
@@ -28,14 +28,14 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 70bebd6f137169ee2bd26682311e69da30f12738
+          ref: 5c333842784d5895fce8701a335744176e2e3f70
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850-modules
-          ref: ebc03b6955a4b0b6184f67c31915c54ba5911e76
+          ref: f4baa91d129914b7641d6d8bdc09290c310bb1da
           path: modules
           persist-credentials: false
       - name: Prepare disposable runner
@@ -44,6 +44,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev libelf-dev libdw-dev zlib1g-dev libzstd-dev cmake pkg-config cpio kmod device-tree-compiler qemu-system-arm zstd curl git
+          python3 myron-v50/test-toolchain-download.py
           mkdir -p toolchains logs out/kernel dist
           df -h . | tee logs/disk.txt
           free -h | tee logs/memory.txt
