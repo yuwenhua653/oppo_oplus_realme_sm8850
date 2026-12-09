@@ -1,0 +1,147 @@
+name: Myron 6.18 v51 camera preview paired build
+run-name: Myron v51 camera RSC + PLL reset / v48 configuration / full signed provider rebuild
+on:
+  push:
+    branches: [codex/myron-v51-camera]
+    paths: ['myron-v51/**', '.github/workflows/myron-v51-camera.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: myron-v51-camera
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Checkout reviewed 6.18 kernel
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yuwenhua653/android_kernel_xiaomi_sm8850
+          ref: 1f6f11d0b7d64d88f725b812f1ee3280f01139e5
+          path: kernel
+          persist-credentials: false
+      - name: Checkout matching camera and hardware modules
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yuwenhua653/android_kernel_xiaomi_sm8850-modules
+          ref: f4baa91d129914b7641d6d8bdc09290c310bb1da
+          path: modules
+          persist-credentials: false
+      - name: Prepare disposable runner
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev libelf-dev libdw-dev zlib1g-dev libzstd-dev cmake pkg-config cpio kmod device-tree-compiler qemu-system-arm zstd curl git
+          python3 myron-v51/test-toolchain-download.py
+          mkdir -p toolchains logs out/kernel dist
+          df -h . | tee logs/disk.txt
+          free -h | tee logs/memory.txt
+      - name: Checkout matching pahole 1.30
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: acmel/dwarves
+          ref: 52e071dbb1b6886471bf2c90eab95de89c5b3e0d
+          path: toolchains/pahole-src
+          submodules: recursive
+          persist-credentials: false
+      - name: Restore pinned Android compilers
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: toolchain
+        with:
+          path: |
+            toolchains/clang
+            toolchains/rust
+            toolchains/bindgen
+          key: myron-v49-clang-4a7d0a5-rust-16d555e-bindgen-0.71.1-v1
+      - name: Download the exact v48 toolchains
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 myron-v51/restore-toolchains.py | tee logs/toolchain-download.txt
+          CARGO_BUILD_JOBS=2 cargo install bindgen-cli --version 0.71.1 --locked --root "$GITHUB_WORKSPACE/toolchains/bindgen"
+      - name: Cache pinned compilers
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            toolchains/clang
+            toolchains/rust
+            toolchains/bindgen
+          key: myron-v49-clang-4a7d0a5-rust-16d555e-bindgen-0.71.1-v1
+      - name: Build BTF tooling and verify compiler versions
+        run: |
+          set -euo pipefail
+          cmake -S toolchains/pahole-src -B toolchains/pahole-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build toolchains/pahole-build --target pahole -j2
+          source myron-v51/environment.sh
+          { clang --version; rustc --version; bindgen --version; pahole --version; } | tee logs/toolchain-versions.txt
+          test "$(pahole --version)" = v1.30
+          test "$(bindgen --version)" = 'bindgen 0.71.1'
+          clang --version | grep -F 'Android (15323222'
+          rustc --version | grep -F '14933020-linux-x86'
+      - name: Preserve exact enabled v48 configuration
+        run: |
+          set -euo pipefail
+          source myron-v51/environment.sh
+          cp myron-v51/v48.config out/kernel/.config
+          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" olddefconfig | tee logs/config.txt
+          python3 myron-v51/check-config.py myron-v51/v48.config out/kernel/.config | tee logs/config-check.txt
+          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" rustavailable | tee logs/rustavailable.txt
+      - name: Build complete kernel and in-tree modules
+        run: |
+          set -euo pipefail
+          source myron-v51/environment.sh
+          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j2 MYRON_DESKTOP_TEST=n Image modules |& tee logs/kernel-build.txt
+      - name: Rebuild all v48 external providers and camera
+        run: |
+          set -euo pipefail
+          bash myron-v51/build-external.sh |& tee logs/external-build.txt
+      - name: Run driver regressions and verify complete module graph
+        run: |
+          set -euo pipefail
+          source myron-v51/environment.sh
+          python3 kernel/tools/testing/myron-android/tests/run.py kernel modules |& tee logs/host-regressions.txt
+          python3 myron-v51/stage.py |& tee logs/module-graph.txt
+      - name: Enforce signatures and load the full graph in Canoe and CanoeP guests
+        run: |
+          set -euo pipefail
+          source myron-v51/environment.sh
+          for soc in canoe canoep; do
+            python3 kernel/tools/testing/myron-android/tests/test_vm.py \
+              --out out/kernel --ext out/external --modules out/graph/modules.load \
+              --candidate-graph out/graph --fixture-soc "$soc" --log "logs/qemu-$soc.txt" \
+              |& tee "logs/qemu-$soc-check.txt"
+          done
+      - name: Export signed build inputs for matched image assembly
+        run: |
+          set -euo pipefail
+          source myron-v51/environment.sh
+          python3 myron-v51/export.py |& tee logs/export.txt
+      - name: Upload signed build handoff
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: myron-v51-camera-build-${{ github.run_id }}
+          path: dist/myron-v51-camera-build.tar.zst
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload build and qualification logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: myron-v51-camera-logs-${{ github.run_id }}
+          path: logs/
+          if-no-files-found: warn
+          retention-days: 14
