@@ -30,6 +30,7 @@ external mm-drivers/sync_fence "" sync_fence.ko
 external display-drivers "$out/mm-drivers/hfi_core/Module.symvers" msm_drm.ko
 external graphics-kernel "" msm_kgsl.ko
 external dsp-kernel "" frpc-adsprpc.ko
+external eva-kernel "$out/synx-kernel/Module.symvers $out/dsp-kernel/Module.symvers $out/mmrm-driver/Module.symvers $out/securemsm-kernel/Module.symvers" modules
 external datarmnet-ext/mem "" modules
 external dataipa "$out/datarmnet-ext/mem/Module.symvers" gsim.ko ipam.ko
 external datarmnet "$out/datarmnet-ext/mem/Module.symvers $out/dataipa/Module.symvers" rmnet_ctl.ko rmnet_core.ko
@@ -48,4 +49,4 @@ make -C "$kb" -j"${JOBS:-2}" M="$charge/transport" modules
 make -C "$kb" -j"${JOBS:-2}" M="$charge/ucsi" KBUILD_EXTRA_SYMBOLS="$charge/transport/Module.symvers" modules
 make -C "$kb" -j"${JOBS:-2}" M="$charge/readonly" KBUILD_EXTRA_SYMBOLS="$charge/transport/Module.symvers" modules
 make -C "$kb" -j"${JOBS:-2}" M="$base/kernel/drivers/iio/adc/myron-adc5" MO="$charge/adc" CONFIG_MYRON_PMIC_ADC5_GEN4=m modules
-echo 'PASS fresh v54 external providers including camera; readonly charge retained'
+echo 'PASS fresh v54 external providers including camera and EVA; readonly charge retained'

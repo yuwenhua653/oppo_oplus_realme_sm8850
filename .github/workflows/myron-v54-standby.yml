@@ -1,5 +1,5 @@
-name: Myron 6.18 v54 WLAN PM build and EVA qualification
-run-name: Myron v54 CNSS MHI capability fix / v53 baseline / signed rebuild
+name: Myron 6.18 v54 camera DSP and standby batch
+run-name: Myron v54 EVA CDSP lifetime and WLAN fixes / 103 signed modules
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -28,14 +28,14 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 6caad00972f3998dd2c01c8e979ac6e9c2c96289
+          ref: a6709fd397203a04fa0dd503f9f302136c9df220
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850-modules
-          ref: 97523c573dc8307dacb1f1a35db754a649209795
+          ref: c6c68df2650a542ccfe921f8d6338586f783ec29
           path: modules
           persist-credentials: false
       - name: Prepare disposable runner
@@ -45,6 +45,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev libelf-dev libdw-dev zlib1g-dev libzstd-dev cmake pkg-config cpio kmod device-tree-compiler qemu-system-arm zstd curl git
           python3 myron-v54/test-toolchain-download.py
+          python3 myron-v54/test-eva-graph.py
           mkdir -p toolchains logs out/kernel dist
           df -h . | tee logs/disk.txt
           free -h | tee logs/memory.txt
@@ -105,7 +106,7 @@ jobs:
           set -euo pipefail
           source myron-v54/environment.sh
           make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j2 MYRON_DESKTOP_TEST=n Image modules |& tee logs/kernel-build.txt
-      - name: Rebuild all v48 external providers and camera
+      - name: Rebuild all external providers plus camera and EVA
         run: |
           set -euo pipefail
           bash myron-v54/build-external.sh |& tee logs/external-build.txt
@@ -113,6 +114,10 @@ jobs:
         run: |
           set -euo pipefail
           source myron-v54/environment.sh
+          python3 kernel/tools/testing/myron-android/tests/test_cdsp_boot.py |& tee logs/cdsp-boot-regression.txt
+          python3 modules/tools/testing/test_eva_lifecycle.py |& tee logs/eva-lifecycle-regression.txt
+          python3 modules/tools/testing/test_eva_followup.py |& tee logs/eva-followup-regression.txt
+          python3 modules/tools/testing/test_eva_native_memory.py |& tee logs/eva-memory-regression.txt
           python3 modules/tools/testing/test_cnss_drv_capability.py |& tee logs/cnss-drv-regression.txt
           python3 kernel/tools/testing/myron-android/tests/run.py kernel modules |& tee logs/host-regressions.txt
           python3 myron-v54/stage.py |& tee logs/module-graph.txt
@@ -139,10 +144,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Qualify EVA compilation separately from the signed WLAN handoff
-        run: |
-          set -euo pipefail
-          bash myron-v54/qualify-eva.sh |& tee logs/eva-compile-qualification.txt
       - name: Upload build and qualification logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

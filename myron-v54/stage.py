@@ -7,7 +7,7 @@ from test_vm import value, check_signed_module_crcs
 norm = lambda x: x.replace('-', '_')
 names = json.loads((B/'myron-v54/baseline-modules.json').read_text())
 assert len(names) == len(set(names)) == 101 and 'camera' not in names
-names += ['camera']
+names += ['camera', 'msm_eva']
 built = {}
 for root in (K, E):
     for obj in root.rglob('*.ko'):
@@ -41,8 +41,10 @@ def visit(name):
     visiting.remove(name)
     order.append(name)
 for name in names: visit(name)
-assert len(order) == 102
+assert len(order) == 103
+for dep in ('smmu_proxy_dlkm', 'synx_driver', 'frpc_adsprpc', 'msm_mmrm'):
+    assert dep in order and order.index(dep) < order.index('msm_eva'), ('EVA dependency order', dep)
 check_signed_module_crcs(K/'Module.symvers', graph, order)
 (graph/'modules.load').write_text('\n'.join(order)+'\n')
 (graph/'modules.options').write_text('options machine_dlkm myron_tfa_links=1\noptions myron_mca_readonly enable_readonly=1 enable_power_supply=1\n')
-print('PASS 101 fresh v48 provider replacements plus camera, complete dependency/CRC graph')
+print('PASS 101 fresh v48 provider replacements plus camera and EVA, complete dependency/CRC graph')

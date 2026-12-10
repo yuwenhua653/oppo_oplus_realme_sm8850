@@ -5,7 +5,7 @@ sys.path.insert(0, str(B/'kernel/tools/testing/myron-android/tests'))
 from test_vm import value, check_signed_module_crcs
 (dest/'modules').mkdir(parents=True)
 order = (graph/'modules.load').read_text().split()
-assert len(order) == 102
+assert len(order) == 103 and 'msm_eva' in order
 signatures = set()
 for name in order:
     out = dest/'modules'/(name+'.ko'); shutil.copyfile(graph/(name+'.ko'), out)
@@ -19,7 +19,7 @@ for source, name in [('arch/arm64/boot/Image','Image'),('.config','kernel.config
 shutil.copyfile(graph/'modules.load', dest/'graph-order.txt')
 shutil.copyfile(graph/'modules.options', dest/'graph-options.txt')
 shutil.copytree(B/'logs', dest/'validation')
-manifest = {'build':54, 'devicetrees_commit':'b1df0937d1f22256136ecafbf8646854e713da35', 'required_bootargs':{'cpufreq.default_governor':'schedutil'}, 'kernel_commit':subprocess.check_output(['git','-C','kernel','rev-parse','HEAD'],text=True).strip(), 'modules_commit':subprocess.check_output(['git','-C','modules','rev-parse','HEAD'],text=True).strip(), 'module_count':102, 'profile':'v53 baseline plus CNSS DRV backend capability gate; camera EVA/CDSP unresolved', 'flashable':False, 'next_gate':'Assemble and validate six paired images including vendor_boot and r5 DTBO; preserve verified schedutil DTBs; no raw build output flashing.'}
+manifest = {'build':54, 'devicetrees_commit':'b1df0937d1f22256136ecafbf8646854e713da35', 'required_bootargs':{'cpufreq.default_governor':'schedutil'}, 'kernel_commit':subprocess.check_output(['git','-C','kernel','rev-parse','HEAD'],text=True).strip(), 'modules_commit':subprocess.check_output(['git','-C','modules','rev-parse','HEAD'],text=True).strip(), 'module_count':103, 'profile':'v53 baseline plus CNSS DRV capability fix, native EVA memory/lifetime and deferred CDSP boot; handset unverified', 'flashable':False, 'next_gate':'Assemble and validate six paired images including vendor_boot and r5 DTBO; preserve verified schedutil DTBs; no raw build output flashing.'}
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 assert not list(dest.rglob('*.pem'))
 (dest/'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(dest).as_posix()+'\n' for p in sorted(dest.rglob('*')) if p.is_file()))
