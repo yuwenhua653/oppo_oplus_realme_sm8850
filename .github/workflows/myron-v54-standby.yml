@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850-modules
-          ref: c6c68df2650a542ccfe921f8d6338586f783ec29
+          ref: b5a9a8d928e80eee465d60e28409e87e09bb0c86
           path: modules
           persist-credentials: false
       - name: Prepare disposable runner
@@ -49,6 +49,15 @@ jobs:
           mkdir -p toolchains logs out/kernel dist
           df -h . | tee logs/disk.txt
           free -h | tee logs/memory.txt
+      - name: Run host driver regressions before compiling
+        run: |
+          set -euo pipefail
+          python3 kernel/tools/testing/myron-android/tests/test_cdsp_boot.py |& tee logs/cdsp-boot-regression.txt
+          python3 modules/tools/testing/test_eva_lifecycle.py |& tee logs/eva-lifecycle-regression.txt
+          python3 modules/tools/testing/test_eva_followup.py |& tee logs/eva-followup-regression.txt
+          python3 modules/tools/testing/test_eva_native_memory.py |& tee logs/eva-memory-regression.txt
+          python3 modules/tools/testing/test_cnss_drv_capability.py |& tee logs/cnss-drv-regression.txt
+          python3 kernel/tools/testing/myron-android/tests/run.py kernel modules |& tee logs/host-regressions.txt
       - name: Checkout matching pahole 1.30
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -110,16 +119,10 @@ jobs:
         run: |
           set -euo pipefail
           bash myron-v54/build-external.sh |& tee logs/external-build.txt
-      - name: Run driver regressions and verify complete module graph
+      - name: Verify complete module dependency and CRC graph
         run: |
           set -euo pipefail
           source myron-v54/environment.sh
-          python3 kernel/tools/testing/myron-android/tests/test_cdsp_boot.py |& tee logs/cdsp-boot-regression.txt
-          python3 modules/tools/testing/test_eva_lifecycle.py |& tee logs/eva-lifecycle-regression.txt
-          python3 modules/tools/testing/test_eva_followup.py |& tee logs/eva-followup-regression.txt
-          python3 modules/tools/testing/test_eva_native_memory.py |& tee logs/eva-memory-regression.txt
-          python3 modules/tools/testing/test_cnss_drv_capability.py |& tee logs/cnss-drv-regression.txt
-          python3 kernel/tools/testing/myron-android/tests/run.py kernel modules |& tee logs/host-regressions.txt
           python3 myron-v54/stage.py |& tee logs/module-graph.txt
       - name: Enforce signatures and load the full graph in Canoe and CanoeP guests
         run: |
