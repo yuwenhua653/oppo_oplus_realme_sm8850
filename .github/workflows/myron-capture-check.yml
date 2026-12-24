@@ -1,0 +1,50 @@
+name: Check Myron standby collector
+on:
+  push:
+    branches: [codex/myron-v52-standby]
+    paths: ['tools/myron-standby-v64/**', '.github/workflows/myron-capture-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/myron-standby-v64
+      - name: Exercise paired snapshots with an offline ADB fixture
+        working-directory: tools/myron-standby-v64
+        run: |
+          set -eu
+          python3 -B myron-v64-standby.py --self-test
+          python3 -B - <<'PY'
+          import io, os, pathlib, runpy, subprocess, sys, tempfile, zipfile
+          from unittest.mock import patch
+          m = runpy.run_path("myron-v64-standby.py")
+          subprocess.run(["sh", "-n"], input=m["REMOTE"].encode(), check=True)
+          def fake(argv, **kw):
+              if "getprop" in argv:
+                  return subprocess.CompletedProcess(argv, 0, b"myron\n")
+              assert argv[1:]==["shell","-T","sh"]
+              assert kw["input"]==m["REMOTE"].encode()
+              return subprocess.CompletedProcess(argv,0,next(samples))
+          body=b"@device\nmyron\n@kernel\n6.18\n@session\nabc\n@uptime\n100 40\n@rpm_cxsd\nCount: 51\n@end\nMYRON_CAPTURE_OK\n"
+          samples=iter([body,body.replace(b"100 40",b"1000 60").replace(b"51",b"55")])
+          with tempfile.TemporaryDirectory() as td:
+              base=pathlib.Path(td)
+              with patch.dict(m["main"].__globals__,BASE=base),patch.object(sys,"argv",["app"]),patch("shutil.which",return_value="adb"),patch("subprocess.run",side_effect=fake),patch("builtins.input",return_value=""):
+                  m["main"]()
+              with zipfile.ZipFile(next(base.glob("*.zip"))) as f:
+                  assert f.testzip() is None and len(f.namelist())==3
+                  assert "CXSD 进入次数变化 +4" in f.read("summary.txt").decode("utf-8-sig")
+                  assert b'"session":' not in f.read("before.json")
+          PY
+      - name: Archive only the checked source and instructions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Myron-v64-standby
+          path: tools/myron-standby-v64/
+          if-no-files-found: error
+          retention-days: 30
