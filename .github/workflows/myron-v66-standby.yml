@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 fingerprint and wired charging qualification
-run-name: Myron v66 / mi_fp r2 and guarded wired validation
+run-name: Myron v66 / wired provider closure
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [fp, wired]
+        profile: ${{ fromJSON(github.event_name == 'push' && '["wired"]' || '["fp","wired"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     defaults:
@@ -177,7 +177,10 @@ jobs:
           cp out/graph/modules.options logs/verified-options.txt
           if [[ "$MYRON_PROFILE" == wired ]]; then
             if grep -Ex 'myron_mca_readonly|myron_bq27z561' out/graph/modules.load; then exit 1; fi
-            test "$(wc -l < out/graph/modules.load)" -eq 150
+            cp out/graph/required-edges.txt logs/required-edges.txt
+            grep -Fx 'mca_business_charger_comp mca_wireless_revchg' logs/required-edges.txt
+            grep -Fx 'mca_wireless_revchg' out/graph/modules.load
+            if grep -Fx 'sc96281_charger' out/graph/modules.load; then exit 1; fi
           fi
           modinfo -F alias out/graph/qcom_stats.ko | grep -F 'qcom,rpmh-stats-v4'
           modinfo -F alias out/graph/mi_fp.ko | grep -F 'xiaomi,xiaomi-fp'

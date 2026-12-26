@@ -27,6 +27,31 @@ built = {}
 for root in (K, E):
     for obj in root.rglob('*.ko'):
         built.setdefault(norm(obj.stem), []).append(obj)
+# The wired profile lists roots, not their transitive imports. The charger
+# uses USB and firmware-state accessors in mca_wireless_revchg. Resolve
+# real hard dependencies only. Do not stage a wireless IC or switch policy
+# based on what happens to be available in the build directory.
+roots = list(names)
+allowed_helpers = {'mca_basic_wireless', 'mca_quick_wireless', 'mca_wireless_revchg'} if profile == 'wired' else set()
+edges = []
+for consumer in names:
+    candidates = built.get(consumer, [])
+    assert len(candidates) == 1, (consumer, candidates)
+    for symbol in value(candidates[0], 'depends').split(','):
+        dep = norm(symbol)
+        if not dep:
+            continue
+        if dep not in names:
+            assert dep in allowed_helpers, ('unapproved provider', consumer, dep)
+            names.append(dep)
+        edges.append((consumer, dep))
+        if dep in allowed_helpers:
+            print('Required provider:', consumer, 'depends on', dep, flush=True)
+if profile == 'wired':
+    assert ('mca_business_charger_comp', 'mca_wireless_revchg') in edges
+    assert set(names) - set(roots) <= allowed_helpers
+    assert not set(names).intersection({'myron_mca_readonly','myron_bq27z561','sc96281_charger'})
+    assert all(dep not in built for dep in ('myron_mca_readonly','myron_bq27z561','sc96281_charger'))
 graph = B/'out/graph'
 graph.mkdir()
 magic = None
@@ -60,7 +85,11 @@ assert set(order) == set(names) and len(order) == len(names)
 assert order.index('qcom_aoss') < order.index('qcom_stats')
 for dep in ('smmu_proxy_dlkm', 'synx_driver', 'frpc_adsprpc', 'msm_mmrm'):
     assert dep in order and order.index(dep) < order.index('msm_eva'), ('EVA dependency order', dep)
+for consumer, dep in edges:
+    assert order.index(dep) < order.index(consumer), (consumer, dep)
 check_signed_module_crcs(K/'Module.symvers', graph, order)
+print('Verified roots:',len(roots),'required additions:', sorted(set(order)-set(roots)))
+(graph/'required-edges.txt').write_text(''.join(f'{n} {d}\n' for n,d in sorted(edges)))
 (graph/'modules.load').write_text('\n'.join(order)+'\n')
 options = 'options machine_dlkm myron_tfa_links=1\n'
 if profile == 'fp':
