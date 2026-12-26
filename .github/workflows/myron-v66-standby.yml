@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 fingerprint and wired charging qualification
-run-name: Myron v66 / mi_fp and two charging profiles
+run-name: Myron v66 / mi_fp r2 and guarded wired validation
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: e67089389179eb7ec2d3c00dc30000a3d8b6fd45
+          ref: 0b58d54287a5abe995138cb2615cfb9c99cb70e2
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -58,6 +58,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 kernel/tools/testing/myron-android/tests/qrtr/check.py |& tee logs/qrtr-host.txt
+          python3 kernel/tools/testing/myron-android/tests/test_pd_session.py kernel |& tee logs/pd-session.txt
+          python3 kernel/tools/testing/myron-android/tests/test_cp_stop.py kernel |& tee logs/cp-stop.txt
+          python3 kernel/tools/testing/myron-android/tests/test_pack_monitors.py kernel |& tee logs/pack-monitors.txt
           python3 kernel/tools/testing/myron-android/tests/test_sc858x.py kernel |& tee logs/cp-protection.txt
           python3 kernel/tools/testing/myron-android/tests/test_v64_paths.py |& tee logs/v64-paths.txt
           python3 modules/tools/testing/test_myron_panel_info.py modules --source-only |& tee logs/p11u-source.txt
@@ -127,6 +130,23 @@ jobs:
           make -C kernel O="$GITHUB_WORKSPACE/out/kernel" olddefconfig | tee logs/config.txt
           python3 myron-v66/check-config.py myron-v63/v48.config out/kernel/.config | tee logs/config-check.txt
           make -C kernel O="$GITHUB_WORKSPACE/out/kernel" rustavailable | tee logs/rustavailable.txt
+      - name: Compile updated ARM64 driver objects first
+        run: |
+          set -euo pipefail
+          source myron-v66/environment.sh
+          targets=(drivers/input/fingerprint/mi_fp/fp_driver.o)
+          if [[ "$MYRON_PROFILE" == wired ]]; then
+            targets+=(
+              drivers/power/supply/mca/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.o
+              drivers/power/supply/mca/mca_platform/mca_platform_cp_class.o
+              drivers/power/supply/mca/mca_qcom_subpmic_proxy/mca_qcom_subpmic_proxy.o
+              drivers/power/supply/mca/mca_protocol/protocol_pd/qcom_tcpc/qcom_adsp_pd_protocol.o
+              drivers/power/supply/mca/mca_hardware_monitor/mca_vbat_ovp_monitor.o
+              drivers/power/supply/mca/mca_hardware_monitor/mca_ibat_ocp_monitor.o
+            )
+          fi
+          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j2 MYRON_DESKTOP_TEST=n "${targets[@]}" |& tee logs/driver-preflight.txt
+          for target in "${targets[@]}"; do test -s "out/kernel/$target"; done
       - name: Build complete kernel and in-tree modules
         run: |
           set -euo pipefail
@@ -153,6 +173,12 @@ jobs:
           set -euo pipefail
           source myron-v66/environment.sh
           python3 myron-v66/stage.py |& tee logs/module-graph.txt
+          cp out/graph/modules.load logs/verified-module-order.txt
+          cp out/graph/modules.options logs/verified-options.txt
+          if [[ "$MYRON_PROFILE" == wired ]]; then
+            if grep -Ex 'myron_mca_readonly|myron_bq27z561' out/graph/modules.load; then exit 1; fi
+            test "$(wc -l < out/graph/modules.load)" -eq 150
+          fi
           modinfo -F alias out/graph/qcom_stats.ko | grep -F 'qcom,rpmh-stats-v4'
           modinfo -F alias out/graph/mi_fp.ko | grep -F 'xiaomi,xiaomi-fp'
           if [[ "$MYRON_PROFILE" == fp ]]; then
@@ -173,11 +199,13 @@ jobs:
               |& tee "logs/qemu-$soc-check.txt"
           done
       - name: Export signed build inputs for matched image assembly
+        if: matrix.profile == 'fp'
         run: |
           set -euo pipefail
           source myron-v66/environment.sh
           python3 myron-v66/export.py |& tee logs/export.txt
       - name: Upload signed build handoff
+        if: matrix.profile == 'fp'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: myron-v66-${{ matrix.profile }}-build-${{ github.run_id }}
