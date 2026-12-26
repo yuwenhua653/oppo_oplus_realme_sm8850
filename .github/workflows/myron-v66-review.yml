@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: e6560eacc17c35d9296baaa836fc833f098c78e1
+          ref: 1d7c137307f79b215787f1c898b6c8beaaebf0ed
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -144,6 +144,8 @@ jobs:
               drivers/power/supply/mca/mca_protocol/protocol_pd/qcom_tcpc/qcom_adsp_pd_protocol.o
               drivers/power/supply/mca/mca_hardware_monitor/mca_vbat_ovp_monitor.o
               drivers/power/supply/mca/mca_hardware_monitor/mca_ibat_ocp_monitor.o
+              drivers/power/supply/mca/mca_strategy/mca_strategy_class.o
+              drivers/power/supply/mca/mca_qcom_sysfs/mca_qcom_sysfs.o
               drivers/power/supply/mca/mca_business/business_charger/mca_business_charger.o
               drivers/power/supply/mca/mca_business/business_charger/mca_charger_usb_psy.o
               drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_buckchg.o
