@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 73347c9832c37f2ef8af60cc7661863664bad1ed
+          ref: 6a0427cae16d68579b77e9632cd84bc75f13627e
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -142,6 +142,7 @@ jobs:
           source myron-v66/environment.sh
           targets=(drivers/input/fingerprint/mi_fp/{fp_driver,fp_platform,fp_netlink}.o)
           targets+=(drivers/input/touchscreen/myron/focaltech_myron.o)
+          targets+=(drivers/power/supply/power_supply_sysfs.o)
           if [[ "$MYRON_PROFILE" == wired ]]; then
             targets+=(
               drivers/power/supply/mca/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.o
@@ -162,6 +163,7 @@ jobs:
             )
           else
             targets+=(drivers/i2c/busses/myron/myron_bq27z561.o)
+            targets+=(drivers/power/supply/myron_mca_readonly/myron_mca_readonly.o)
           fi
           make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j2 MYRON_DESKTOP_TEST=n "${targets[@]}" |& tee logs/driver-preflight.txt
           for target in "${targets[@]}"; do test -s "out/kernel/$target"; done
