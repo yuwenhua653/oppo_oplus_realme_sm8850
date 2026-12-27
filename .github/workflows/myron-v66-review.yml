@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 2b30c31e4b0877e474db1ba67632c2ba23674070
+          ref: b70538937577c97bb6bca787cd78e7c234a8cdb2
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 kernel/tools/testing/myron-android/tests/v66_regressions.py |& tee logs/v66-driver-regressions.txt
-          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh; do
+          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result; do
             python3 "kernel/tools/testing/myron-android/tests/test_${case}.py" kernel |& tee "logs/${case}.txt"
           done
           python3 kernel/tools/testing/myron-android/tests/qrtr/check.py |& tee logs/qrtr-host.txt
@@ -141,12 +141,15 @@ jobs:
           set -euo pipefail
           source myron-v66/environment.sh
           targets=(drivers/input/fingerprint/mi_fp/{fp_driver,fp_platform,fp_netlink}.o)
+          targets+=(drivers/input/touchscreen/myron/focaltech_myron.o)
           if [[ "$MYRON_PROFILE" == wired ]]; then
             targets+=(
               drivers/power/supply/mca/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.o
               drivers/power/supply/mca/mca_platform/mca_platform_cp_class.o
               drivers/power/supply/mca/mca_qcom_subpmic_proxy/mca_qcom_subpmic_proxy.o
               drivers/power/supply/mca/mca_protocol/protocol_pd/qcom_tcpc/qcom_adsp_pd_protocol.o
+              drivers/power/supply/mca/mca_protocol/protocol_pd/mca_protocol_pd_class.o
+              drivers/power/supply/mca/mca_strategy/strategy_pd/mca_pd_auth.o
               drivers/power/supply/mca/mca_hardware_monitor/mca_vbat_ovp_monitor.o
               drivers/power/supply/mca/mca_hardware_monitor/mca_ibat_ocp_monitor.o
               drivers/power/supply/mca/mca_strategy/mca_strategy_class.o
@@ -198,6 +201,8 @@ jobs:
           fi
           modinfo -F alias out/graph/qcom_stats.ko | grep -F 'qcom,rpmh-stats-v4'
           modinfo -F alias out/graph/mi_fp.ko | grep -F 'xiaomi,xiaomi-fp'
+          modinfo -F parm out/graph/focaltech_myron.ko | grep -F 'screen_off_fod:'
+          if grep -Eq 'screen_off_fod=' out/graph/modules.options; then exit 1; fi
           if [[ "$MYRON_PROFILE" == fp ]]; then
             grep -aFq 'MYRON64 gauge' out/graph/myron_bq27z561.ko
           fi
