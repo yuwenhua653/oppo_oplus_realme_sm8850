@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 signed driver build
-run-name: Myron v66 r2 / fingerprint and wired with live cell protection
+run-name: Myron v66 r3 / USB detach and native power state
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: b4742b8b108c2620fb08c9886ebcd2778b7ae1a8
+          ref: aa1fb91e6e7fe691ad4f9cbfb6db58c0e5aa6738
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 kernel/tools/testing/myron-android/tests/v66_regressions.py |& tee logs/v66-driver-regressions.txt
-          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result fp_ready fp_vm bq_edges cp_fault usb_state charge_cold qtee_probe quick_cell fg_sample jeita_stop; do
+          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result fp_ready fp_vm bq_edges cp_fault usb_state charge_cold qtee_probe quick_cell fg_sample jeita_stop usb_detach myron_usb; do
             python3 "kernel/tools/testing/myron-android/tests/test_${case}.py" kernel |& tee "logs/${case}.txt"
           done
           python3 kernel/tools/testing/myron-android/tests/qrtr/check.py |& tee logs/qrtr-host.txt
@@ -143,6 +143,7 @@ jobs:
           targets=(drivers/input/fingerprint/mi_fp/{fp_driver,fp_platform,fp_netlink}.o)
           targets+=(drivers/input/touchscreen/myron/focaltech_myron.o)
           targets+=(drivers/power/supply/power_supply_sysfs.o)
+          targets+=(drivers/usb/dwc3/dwc3-qcom.o drivers/usb/typec/ucsi/ucsi.o drivers/usb/typec/ucsi/ucsi_qti_glink.o)
           targets+=(drivers/firmware/qcom/smcinvoke/{si_core,smci}.o)
           if [[ "$MYRON_PROFILE" == wired ]]; then
             targets+=(
@@ -175,6 +176,8 @@ jobs:
           set -euo pipefail
           source myron-v66/environment.sh
           make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j"$(nproc)" MYRON_DESKTOP_TEST=n Image modules |& tee logs/kernel-build.txt
+          grep -aFq "myron-usb: data partner confirmed" out/kernel/arch/arm64/boot/Image
+          grep -aFq "qcom,myron-peripheral-only" out/kernel/arch/arm64/boot/Image
       - name: Verify local QRTR lookup completion and release in an ARM64 guest
         run: |
           set -euo pipefail
@@ -197,6 +200,7 @@ jobs:
           source myron-v66/environment.sh
           python3 myron-v66/stage.py |& tee logs/module-graph.txt
           cp out/graph/modules.load logs/verified-module-order.txt
+          grep -Fx ucsi_qti_glink out/graph/modules.load
           cp out/graph/modules.options logs/verified-options.txt
           if [[ "$MYRON_PROFILE" == wired ]]; then
             if grep -Ex 'myron_mca_readonly|myron_bq27z561' out/graph/modules.load; then exit 1; fi
@@ -239,7 +243,7 @@ jobs:
       - name: Upload signed open source build only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: myron-v66-r2-${{ matrix.profile }}-build-${{ github.run_id }}
+          name: myron-v66-r3-${{ matrix.profile }}-build-${{ github.run_id }}
           path: dist/myron-v66-${{ matrix.profile }}-build.tar.zst
           if-no-files-found: error
           retention-days: 14
