@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: b70538937577c97bb6bca787cd78e7c234a8cdb2
+          ref: ea8a73837fb70d38a15f7e4f60bca9ff30419180
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
