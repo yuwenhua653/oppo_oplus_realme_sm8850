@@ -1,5 +1,5 @@
-name: Myron 6.18 v66 offline driver review
-run-name: Myron v66 r2 / signed fingerprint and native wired build
+name: Myron 6.18 v66 signed driver build
+run-name: Myron v66 r2 / fingerprint and wired with live cell protection
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -8,14 +8,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: myron-v66-review
+  group: myron-v66-wired-guard
   cancel-in-progress: true
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        profile: [fp, wired]
+        profile: [wired]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     defaults:
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 5af226c87ccb88eaf37d9ca71627bb4eadd2ee8f
+          ref: b4742b8b108c2620fb08c9886ebcd2778b7ae1a8
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 kernel/tools/testing/myron-android/tests/v66_regressions.py |& tee logs/v66-driver-regressions.txt
-          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result fp_ready fp_vm bq_edges cp_fault usb_state charge_cold qtee_probe; do
+          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result fp_ready fp_vm bq_edges cp_fault usb_state charge_cold qtee_probe quick_cell fg_sample jeita_stop; do
             python3 "kernel/tools/testing/myron-android/tests/test_${case}.py" kernel |& tee "logs/${case}.txt"
           done
           python3 kernel/tools/testing/myron-android/tests/qrtr/check.py |& tee logs/qrtr-host.txt
@@ -161,18 +161,20 @@ jobs:
               drivers/power/supply/mca/mca_business/business_charger/mca_charger_usb_psy.o
               drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_buckchg.o
               drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_quickchg.o
+              drivers/power/supply/mca/mca_strategy/strategy_charger/mca_buckchg_jeita.o
+              drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg.o
             )
           else
             targets+=(drivers/i2c/busses/myron/myron_bq27z561.o)
             targets+=(drivers/power/supply/myron_mca_readonly/myron_mca_readonly.o)
           fi
-          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j2 MYRON_DESKTOP_TEST=n "${targets[@]}" |& tee logs/driver-preflight.txt
+          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j"$(nproc)" MYRON_DESKTOP_TEST=n "${targets[@]}" |& tee logs/driver-preflight.txt
           for target in "${targets[@]}"; do test -s "out/kernel/$target"; done
       - name: Build complete kernel and in-tree modules
         run: |
           set -euo pipefail
           source myron-v66/environment.sh
-          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j2 MYRON_DESKTOP_TEST=n Image modules |& tee logs/kernel-build.txt
+          make -C kernel O="$GITHUB_WORKSPACE/out/kernel" -j"$(nproc)" MYRON_DESKTOP_TEST=n Image modules |& tee logs/kernel-build.txt
       - name: Verify local QRTR lookup completion and release in an ARM64 guest
         run: |
           set -euo pipefail
@@ -233,19 +235,11 @@ jobs:
         run: |
           set -euo pipefail
           source myron-v66/environment.sh
-          python3 myron-v66/export.py |& tee logs/export.txt
+          python3 myron-v66-review/handoff.py
       - name: Upload signed open source build only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: myron-v66-r2-${{ matrix.profile }}-build-${{ github.run_id }}
           path: dist/myron-v66-${{ matrix.profile }}-build.tar.zst
           if-no-files-found: error
-          retention-days: 14
-      - name: Upload build and qualification logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: myron-v66-offline-${{ matrix.profile }}-logs-${{ github.run_id }}
-          path: logs/
-          if-no-files-found: warn
           retention-days: 14
