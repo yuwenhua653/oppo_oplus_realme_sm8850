@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: ea8a73837fb70d38a15f7e4f60bca9ff30419180
+          ref: 73347c9832c37f2ef8af60cc7661863664bad1ed
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 kernel/tools/testing/myron-android/tests/v66_regressions.py |& tee logs/v66-driver-regressions.txt
-          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result; do
+          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh fts_fod fts_pm cp_identity pd_result fp_ready fp_vm bq_edges cp_fault usb_state; do
             python3 "kernel/tools/testing/myron-android/tests/test_${case}.py" kernel |& tee "logs/${case}.txt"
           done
           python3 kernel/tools/testing/myron-android/tests/qrtr/check.py |& tee logs/qrtr-host.txt
@@ -154,6 +154,7 @@ jobs:
               drivers/power/supply/mca/mca_hardware_monitor/mca_ibat_ocp_monitor.o
               drivers/power/supply/mca/mca_strategy/mca_strategy_class.o
               drivers/power/supply/mca/mca_qcom_sysfs/mca_qcom_sysfs.o
+              drivers/power/supply/mca/mca_business/business_battery/mca_battery_psy.o
               drivers/power/supply/mca/mca_business/business_charger/mca_business_charger.o
               drivers/power/supply/mca/mca_business/business_charger/mca_charger_usb_psy.o
               drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_buckchg.o
@@ -215,10 +216,15 @@ jobs:
           set -euo pipefail
           source myron-v66/environment.sh
           for soc in canoe canoep; do
-            python3 kernel/tools/testing/myron-android/tests/test_vm.py \
+            if ! python3 kernel/tools/testing/myron-android/tests/test_vm.py \
               --out out/kernel --ext out/external --modules out/graph/modules.load \
-              --candidate-graph out/graph --fixture-soc "$soc" --log "logs/qemu-$soc.txt" \
-              |& tee "logs/qemu-$soc-check.txt"
+              --candidate-graph out/graph --fp-probe --fixture-soc "$soc" --log "logs/qemu-$soc.txt" \
+              |& tee "logs/qemu-$soc-check.txt"; then
+              if [[ -f "logs/qemu-$soc.txt" ]]; then
+                grep -iE 'mi[_-]fp|xiaomi[_-]fp|fingerprint|pl061|qbt_ipc|MYRON_(FP|TEST_FAILED)|WARNING:|Oops|BUG:' "logs/qemu-$soc.txt" | tail -n 60 || true
+              fi
+              exit 1
+            fi
           done
       - name: Upload build and qualification logs
         if: always()
