@@ -6,8 +6,8 @@
  assert 'mi_fp' in names and len(set(names)) == len(names) == (106 if profile == 'fp' else 150)
 +# The HAL enumerates once. Load the fingerprint device before slow display,
 +# touch and multimedia probes. visit() still resolves hard and pre dependencies.
-+names.remove('mi_fp')
-+names.insert(names.index('qti_pmic_glink') + 1, 'mi_fp')
++names.insert(0, names.pop(names.index('qti_pmic_glink')))
++names.insert(1, names.pop(names.index('mi_fp')))
  built = {}
  for root in (K, E):
      for obj in root.rglob('*.ko'):

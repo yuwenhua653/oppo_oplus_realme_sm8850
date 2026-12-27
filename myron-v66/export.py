@@ -7,9 +7,17 @@ sys.path.insert(0, str(B/'kernel/tools/testing/myron-android/tests'))
 from test_vm import value, check_signed_module_crcs
 (dest/'modules').mkdir(parents=True)
 order = (graph/'modules.load').read_text().split()
-assert len(order) == (106 if profile == "fp" else 150) and {'msm_drm', 'msm_eva', 'gpi', 'nxp_nci', 'mhi', 'cnss2', 'mi_fp', 'qcom_stats'} <= set(order)
+assert len(order) == (106 if profile == "fp" else 152) and {'msm_drm', 'msm_eva', 'gpi', 'nxp_nci', 'mhi', 'cnss2', 'mi_fp', 'qcom_stats'} <= set(order)
 assert ('myron_mca_readonly' in order) == ('myron_bq27z561' in order) == (profile == 'fp')
 assert ('mca_strategy_quickchg' in order) == ('sc8581' in order) == (profile == 'wired')
+if profile == 'wired':
+    assert {'mca_qcom_subpmic_proxy','mca_adsp_glink','myron_adc5_gen4','mca_connector_antiburn',
+            'mca_bmd','mca_buckchg_jeita','mca_vbat_ovp_monitor','mca_ibat_ocp_monitor',
+            'mca_charger_thermal','mca_strategy_fg_comp','mca_pd_auth','mca_strategy_buckchg',
+            'mca_platform_wireless_class','mca_wireless_revchg','mca_basic_wireless'} <= set(order)
+    assert not {'myron_bq27z561','myron_mca_readonly','sc96281_charger','mca_quick_wireless'}.intersection(order)
+    assert order.index('mca_qcom_subpmic_proxy') < order.index('mca_strategy_buckchg') < order.index('mca_strategy_quickchg')
+assert order.index('mi_fp') < order.index('msm_drm')
 signatures = set()
 for name in order:
     out = dest/'modules'/(name+'.ko'); shutil.copyfile(graph/(name+'.ko'), out)
@@ -22,7 +30,9 @@ for source, name in [('arch/arm64/boot/Image','Image'),('.config','kernel.config
     shutil.copyfile(K/source, dest/name)
 shutil.copyfile(graph/'modules.load', dest/'graph-order.txt')
 shutil.copyfile(graph/'modules.options', dest/'graph-options.txt')
-shutil.copytree(B/'logs', dest/'validation')
+(dest/'validation').mkdir()
+for name in ['qemu-canoe-check.txt', 'qemu-canoep-check.txt', 'module-graph.txt', 'config-check.txt', 'charge_cold.txt']:
+    shutil.copyfile(B/'logs'/name, dest/'validation'/name)
 manifest = {
     'build': 66,
     'build_profile': profile,
@@ -33,10 +43,10 @@ manifest = {
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
     'module_count': len(order),
-    'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired CI only'),
+    'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
     'next_gate': ('Verify the six matched images against December 21 ROM and retain r5. Hardware validation pending.'
-                  if profile == 'fp' else 'Lab build only. No device release. Requires separate overlay and hardware protection review.'),
+                  if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 assert not list(dest.rglob('*.pem'))
