@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 1d7c137307f79b215787f1c898b6c8beaaebf0ed
+          ref: 2b30c31e4b0877e474db1ba67632c2ba23674070
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -50,6 +50,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev libelf-dev libdw-dev zlib1g-dev libzstd-dev cmake pkg-config cpio kmod device-tree-compiler qemu-system-arm zstd curl git
           python3 myron-v63/test-toolchain-download.py
+          git apply --check myron-v66-review/early-fingerprint.patch
+          git apply myron-v66-review/early-fingerprint.patch
           python3 myron-v66/test-stage.py
           mkdir -p toolchains logs out/kernel dist
           df -h . | tee logs/disk.txt
@@ -58,6 +60,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 kernel/tools/testing/myron-android/tests/v66_regressions.py |& tee logs/v66-driver-regressions.txt
+          for case in fp_lifecycle fp_panel bmd_recovery pack_auth pdo_recovery icon_refresh; do
+            python3 "kernel/tools/testing/myron-android/tests/test_${case}.py" kernel |& tee "logs/${case}.txt"
+          done
           python3 kernel/tools/testing/myron-android/tests/qrtr/check.py |& tee logs/qrtr-host.txt
           python3 kernel/tools/testing/myron-android/tests/test_pd_session.py kernel |& tee logs/pd-session.txt
           python3 kernel/tools/testing/myron-android/tests/test_cp_stop.py kernel |& tee logs/cp-stop.txt

@@ -1,0 +1,44 @@
+--- a/myron-v66/stage.py
++++ b/myron-v66/stage.py
+@@ -23,6 +23,10 @@
+ else:
+     raise SystemExit(profile)
+ assert 'mi_fp' in names and len(set(names)) == len(names) == (106 if profile == 'fp' else 150)
++# The HAL enumerates once. Load the fingerprint device before slow display,
++# touch and multimedia probes. visit() still resolves hard and pre dependencies.
++names.remove('mi_fp')
++names.insert(names.index('qti_pmic_glink') + 1, 'mi_fp')
+ built = {}
+ for root in (K, E):
+     for obj in root.rglob('*.ko'):
+@@ -81,6 +85,8 @@
+     visiting.remove(name)
+     order.append(name)
+ for name in names: visit(name)
++assert all(order.index('mi_fp') < order.index(m) for m in ('msm_drm', 'focaltech_myron'))
++print('Fingerprint index (1-based):', order.index('mi_fp') + 1)
+ assert set(order) == set(names) and len(order) == len(names)
+ assert order.index('qcom_aoss') < order.index('qcom_stats')
+ for dep in ('smmu_proxy_dlkm', 'synx_driver', 'frpc_adsprpc', 'msm_mmrm'):
+--- a/myron-v66/test-stage.py
++++ b/myron-v66/test-stage.py
+@@ -55,6 +55,8 @@
+                 if missing=='cycle': return 'mca_business_charger_comp'
+                 if missing=='unapproved': return 'some_unrelated_driver'
+                 return 'mca_platform_wireless_class'
++            if field == 'depends' and name=='mi_fp': return 'qti_pmic_glink'
++            if field == 'softdep' and name=='mi_fp': return 'pre: qcom-aoss'
+             if field == 'depends' and name=='qcom_stats': return 'qcom_aoss'
+             if field == 'depends': return ','.join(required) if name=='msm_eva' else ''
+             if field == 'softdep': return 'pre: msm-mmrm synx-driver frpc-adsprpc' if name=='msm_eva' else ''
+@@ -78,6 +80,10 @@
+             if missing is None:
+                 order=(base/'out/graph/modules.load').read_text().split()
+                 assert len(order)==count and 'msm_eva' in order
++                for before in ('qti_pmic_glink', 'qcom_aoss'):
++                    assert order.index(before) < order.index('mi_fp')
++                for after in ('msm_drm', 'focaltech_myron'):
++                    assert order.index('mi_fp') < order.index(after)
+                 if os.environ['MYRON_PROFILE']=='wired':
+                     assert order.index('mca_platform_wireless_class') < order.index('mca_wireless_revchg') < order.index('mca_business_charger_comp')
+                     assert not {'mca_basic_wireless','mca_quick_wireless'}.intersection(order)
