@@ -1,0 +1,99 @@
+--- a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+@@ -10,6 +10,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+ #include <linux/gpio.h>
++#include <linux/of_gpio.h>
+ #include "cam_debug_util.h"
+ #include "cam_req_mgr_dev.h"
+ #include "cam_res_mgr_api.h"
+@@ -792,6 +793,79 @@
+ 	return rc;
+ }
+ 
++/*
++ * Myron 4.0.6 names the tele MCLK and RESET by the boot-time Linux GPIO
++ * numbers used in the vendor tree. Sensor, actuator and EEPROM use TLMM
++ * phandles instead. Resolve the same pair as the sensor before any client
++ * requests the pins. Never take ownership or toggle a line here.
++ */
++static int cam_res_mgr_myron_tele_gpios(struct cam_res_mgr_dt *dt)
++{
++	static const u32 offsets[] = { 92, 105 };
++	struct device_node *sensor, *cci, *tlmm;
++	struct of_phandle_args args;
++	int gpio[2], rc = -EINVAL;
++	unsigned int i;
++	u32 index;
++
++	if (!IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) ||
++	    !(of_machine_is_compatible("qcom,canoe") ||
++	      of_machine_is_compatible("qcom,canoep")) ||
++	    dt->num_shared_pctrl_gpio != 2 ||
++	    dt->shared_pctrl_gpio[0] != 604 || dt->shared_pctrl_gpio[1] != 617 ||
++	    strcmp(dt->pctrl_name[0], "cam_tele") ||
++	    strcmp(dt->pctrl_name[1], "cam_tele"))
++		return 0;
++
++	sensor = of_find_node_by_path("/soc/qcom,cci0@941b000/qcom,cam-sensor3");
++	if (!sensor)
++		return -EINVAL;
++	cci = of_get_parent(sensor);
++	tlmm = of_find_node_by_path("/soc/pinctrl@f000000");
++	if (!cci || !tlmm || !of_device_is_available(cci) ||
++	    !of_device_is_available(sensor) || !of_device_is_available(tlmm) ||
++	    !of_device_is_compatible(cci, "qcom,cci") ||
++	    !of_device_is_compatible(sensor, "qcom,cam-sensor") ||
++	    !of_device_is_compatible(tlmm, "qcom,canoe-tlmm") ||
++	    of_property_read_u32(cci, "cell-index", &index) || index ||
++	    of_property_read_u32(sensor, "cell-index", &index) || index != 3 ||
++	    of_property_read_u32(sensor, "cci-master", &index) || index ||
++	    of_property_read_u32(sensor, "gpio-reset", &index) || index != 1 ||
++	    of_property_count_u32_elems(sensor, "gpios") != 6)
++		goto out;
++
++	for (i = 0; i < ARRAY_SIZE(offsets); ++i) {
++		if (of_parse_phandle_with_args(sensor, "gpios", "#gpio-cells", i, &args))
++			goto out;
++		if (args.np != tlmm || args.args_count != 2 ||
++		    args.args[0] != offsets[i] || args.args[1]) {
++			of_node_put(args.np);
++			goto out;
++		}
++		of_node_put(args.np);
++		gpio[i] = of_get_named_gpio(sensor, "gpios", i);
++		if (gpio[i] == -EPROBE_DEFER) {
++			rc = -EPROBE_DEFER;
++			goto out;
++		}
++		/* The camera GPIO tables store the result in a u16. */
++		if (gpio[i] < (int)offsets[i] || gpio[i] > U16_MAX)
++			goto out;
++	}
++	if (gpio[0] - offsets[0] != gpio[1] - offsets[1])
++		goto out;
++
++	dt->shared_pctrl_gpio[0] = gpio[0];
++	dt->shared_pctrl_gpio[1] = gpio[1];
++	CAM_INFO(CAM_RES, "Myron tele GPIO MCLK3=%d RESET=%d", gpio[0], gpio[1]);
++	rc = 0;
++out:
++	of_node_put(tlmm);
++	of_node_put(cci);
++	of_node_put(sensor);
++	return rc;
++}
++
+ static int cam_res_mgr_parse_dt_shared_pinctrl_gpio(
+ 	struct device *dev)
+ {
+@@ -852,7 +926,7 @@
+ 		}
+ 	}
+ 
+-	return rc;
++	return cam_res_mgr_myron_tele_gpios(dt);
+ }
+ 
+ static int cam_res_mgr_parse_dt(struct device *dev)

@@ -1,0 +1,49 @@
+--- a/myron-v66/stage.py
++++ b/myron-v66/stage.py
+@@ -27,6 +27,9 @@
+ # touch and multimedia probes. visit() still resolves hard and pre dependencies.
+ names.insert(0, names.pop(names.index('qti_pmic_glink')))
+ names.insert(1, names.pop(names.index('mi_fp')))
++if profile == 'wired':
++    # Probe before the SoundWire consumer, with mi_fp retaining its early slot.
++    names.insert(2, 'qcom_hv_haptics')
+ built = {}
+ for root in (K, E):
+     for obj in root.rglob('*.ko'):
+@@ -87,6 +90,9 @@
+ for name in names: visit(name)
+ assert all(order.index('mi_fp') < order.index(m) for m in ('msm_drm', 'focaltech_myron'))
+ print('Fingerprint index (1-based):', order.index('mi_fp') + 1)
++if profile == 'wired':
++    assert ('qcom_hv_haptics', 'qcom_common') in edges
++    assert order.index('mi_fp') < order.index('qcom_hv_haptics') < order.index('swr_haptics_dlkm')
+ assert set(order) == set(names) and len(order) == len(names)
+ assert order.index('qcom_aoss') < order.index('qcom_stats')
+ for dep in ('smmu_proxy_dlkm', 'synx_driver', 'frpc_adsprpc', 'msm_mmrm'):
+--- a/myron-v66/test-stage.py
++++ b/myron-v66/test-stage.py
+@@ -25,12 +25,13 @@
+     names += (wired/'modules.add').read_text().split()
+     extra = 'mca_ibat_ocp_monitor'
+     names += ['mca_wireless_revchg', 'mca_basic_wireless', 'mca_quick_wireless']
+-    count = 151
++    names.append('qcom_hv_haptics')
++    count = 152
+ required = ['smmu_proxy_dlkm','synx_driver','frpc_adsprpc','msm_mmrm']
+ 
+ cases = [None,'msm_eva','smmu_proxy_dlkm','nxp_nci','qcom_stats','qcom_aoss','mi_fp',extra]
+ if os.environ['MYRON_PROFILE']=='wired':
+-    cases += ['mca_wireless_revchg','cycle','unapproved','forbidden']
++    cases += ['qcom_hv_haptics','missing_ssr','mca_wireless_revchg','cycle','unapproved','forbidden']
+ for missing in cases:
+     with tempfile.TemporaryDirectory() as tmp:
+         base = Path(tmp)
+@@ -55,6 +56,8 @@
+                 if missing=='cycle': return 'mca_business_charger_comp'
+                 if missing=='unapproved': return 'some_unrelated_driver'
+                 return 'mca_platform_wireless_class'
++            if field == 'depends' and name=='qcom_hv_haptics':
++                return '' if missing == 'missing_ssr' else 'qcom_common'
+             if field == 'depends' and name=='mi_fp': return 'qti_pmic_glink'
+             if field == 'softdep' and name=='mi_fp': return 'pre: qcom-aoss'
+             if field == 'depends' and name=='qcom_stats': return 'qcom_aoss'

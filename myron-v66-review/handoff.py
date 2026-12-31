@@ -7,7 +7,7 @@ sys.path.insert(0, str(B/'kernel/tools/testing/myron-android/tests'))
 from test_vm import value, check_signed_module_crcs
 (dest/'modules').mkdir(parents=True)
 order = (graph/'modules.load').read_text().split()
-assert len(order) == (106 if profile == "fp" else 152) and {'msm_drm', 'msm_eva', 'gpi', 'nxp_nci', 'mhi', 'cnss2', 'mi_fp', 'qcom_stats'} <= set(order)
+assert len(order) == (106 if profile == "fp" else 153) and {'msm_drm', 'msm_eva', 'gpi', 'nxp_nci', 'mhi', 'cnss2', 'mi_fp', 'qcom_stats'} <= set(order)
 assert ('myron_mca_readonly' in order) == ('myron_bq27z561' in order) == (profile == 'fp')
 assert ('mca_strategy_quickchg' in order) == ('sc8581' in order) == (profile == 'wired')
 if profile == 'wired':
@@ -18,6 +18,12 @@ if profile == 'wired':
     assert not {'myron_bq27z561','myron_mca_readonly','sc96281_charger','mca_quick_wireless'}.intersection(order)
     assert order.index('mca_qcom_subpmic_proxy') < order.index('mca_strategy_buckchg') < order.index('mca_strategy_quickchg')
 assert order.index('mi_fp') < order.index('msm_drm')
+if profile == 'wired':
+    assert order.index('qcom_common') < order.index('qcom_hv_haptics') < order.index('swr_haptics_dlkm')
+    hap = graph/'qcom_hv_haptics.ko'
+    assert 'qcom,hv-haptics' in value(hap, 'alias')
+    assert b'Myron FF ready' in hap.read_bytes()
+    assert b'Myron tele GPIO MCLK3=' in (graph/'camera.ko').read_bytes()
 signatures = set()
 for name in order:
     out = dest/'modules'/(name+'.ko'); shutil.copyfile(graph/(name+'.ko'), out)
@@ -38,8 +44,8 @@ for soc in ('canoe', 'canoep'):
     name = f'qemu-{soc}-check.txt'
     results = (B/'logs'/name).read_text().splitlines()
     assert 'PASS mi_fp PL061 probe, 3 devices, vendor ABI, netlink, HAL and IPC reopen ' + soc in results
-    assert 'PASS QEMU virt: signed module insertion for 152 modules, unsigned negative control, QRTR and Android shared memory' in results
-    (dest/'validation'/name).write_text('PASS mi_fp PL061\nPASS 152 modules\n')
+    assert 'PASS QEMU virt: signed module insertion for 153 modules, unsigned negative control, QRTR and Android shared memory' in results
+    (dest/'validation'/name).write_text('PASS mi_fp PL061\nPASS 153 modules\n')
 manifest = {
     'build': 66,
     'build_profile': profile,
@@ -49,6 +55,7 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
+    'camera_patch_sha256': hashlib.sha256((B/'myron-v66-review/r5-camera.patch').read_bytes()).hexdigest(),
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
