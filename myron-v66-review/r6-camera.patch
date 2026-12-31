@@ -1,0 +1,186 @@
+--- a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr_private.h
++++ b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr_private.h
+@@ -84,6 +84,7 @@
+  * @num_shared_gpio        : Number of shared gpio
+  * @num_shared_pctrl_gpio  : Number of shared pinctrl gpio
+  * @pctrl_name             : Pinctrl name from shared pinctrl gpio list
++ * @myron_pinctrl_mclk     : Verified Myron MCLK3 belongs to cam_tele pinctrl
+  */
+ struct cam_res_mgr_dt {
+ 	uint                shared_gpio[MAX_SHARED_GPIO_SIZE];
+@@ -91,6 +92,7 @@
+ 	int                 num_shared_gpio;
+ 	int                 num_shared_pctrl_gpio;
+ 	const char         *pctrl_name[MAX_SHARED_PCTRL_GPIO_SIZE];
++	bool                myron_pinctrl_mclk;
+ };
+ 
+ /**
+--- a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+@@ -372,7 +372,8 @@
+ 			idx);
+ 		rc = pinctrl_select_state(cam_res->pinctrl,
+ 			cam_res->pctrl_res[idx].active);
+-		cam_res->pctrl_res[idx].pstatus = PINCTRL_STATUS_ACTIVE;
++		if (!rc)
++			cam_res->pctrl_res[idx].pstatus = PINCTRL_STATUS_ACTIVE;
+ 	} else if (!active &&
+ 		(cam_res->pctrl_res[idx].pstatus == PINCTRL_STATUS_ACTIVE)) {
+ 		CAM_DBG(CAM_RES,
+@@ -380,7 +381,8 @@
+ 			idx);
+ 		rc = pinctrl_select_state(cam_res->pinctrl,
+ 			cam_res->pctrl_res[idx].suspend);
+-		cam_res->pctrl_res[idx].pstatus = PINCTRL_STATUS_SUSPEND;
++		if (!rc)
++			cam_res->pctrl_res[idx].pstatus = PINCTRL_STATUS_SUSPEND;
+ 	}
+ 
+ 	return rc;
+@@ -437,16 +439,49 @@
+ }
+ 
+ 
++/*
++ * Both cam_tele_active and cam_tele_suspend select cam_mclk on TLMM 92.
++ * On a strict pin controller a second GPIO request would conflict with
++ * that retained mux. Keep the normal per-device reference list, but let
++ * the shared pinctrl own MCLK3 for its entire lifetime. RESET stays GPIO.
++ */
++static bool cam_res_mgr_myron_mclk(uint gpio)
++{
++	return cam_res && cam_res->dt.myron_pinctrl_mclk &&
++		gpio == cam_res->dt.shared_pctrl_gpio[0];
++}
++
++/* gpio_res_lock held. Only drop an unused entry or a failed first request. */
++static void cam_res_mgr_drop_gpio(struct cam_gpio_res *gpio_res)
++{
++	struct cam_dev_res *dev_res, *tmp;
++
++	list_for_each_entry_safe(dev_res, tmp, &gpio_res->dev_list, list) {
++		list_del_init(&dev_res->list);
++		CAM_MEM_FREE(dev_res);
++	}
++	if (!cam_res_mgr_myron_mclk(gpio_res->gpio))
++		gpio_free(gpio_res->gpio);
++	list_del_init(&gpio_res->list);
++	CAM_MEM_FREE(gpio_res);
++}
++
+ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
+ 		unsigned long flags, const char *label)
+ {
+ 	int                          rc = 0;
+ 	bool                         dev_found = false;
++	bool                         pinctrl_only;
+ 	bool                         gpio_found = false;
+ 	int                          pctrl_idx = -1;
+ 	struct cam_gpio_res         *gpio_res = NULL;
+ 
+ 	mutex_lock(&cam_res->gpio_res_lock);
++	pinctrl_only = cam_res_mgr_myron_mclk(gpio);
++	if (pinctrl_only && flags != GPIOF_IN) {
++		rc = -EINVAL;
++		goto end;
++	}
+ 	if (cam_res && cam_res->shared_gpio_enabled) {
+ 		gpio_res = cam_res_mgr_find_if_gpio_in_list(gpio);
+ 		if (gpio_res == NULL)
+@@ -464,15 +499,19 @@
+ 	 */
+ 	if (!gpio_found) {
+ 		CAM_DBG(CAM_RES, "gpio: %u not found in gpio_res list", gpio);
+-		rc = gpio_request_one(gpio, flags, label);
+-		if (rc) {
+-			CAM_ERR(CAM_RES, "gpio %d:%s request fails rc = %d",
+-				gpio, label, rc);
+-			goto end;
++		if (!pinctrl_only) {
++			rc = gpio_request_one(gpio, flags, label);
++			if (rc) {
++				CAM_ERR(CAM_RES, "gpio %d:%s request fails rc = %d",
++					gpio, label, rc);
++				goto end;
++			}
+ 		}
+ 
+ 		gpio_res = CAM_MEM_ZALLOC(sizeof(struct cam_gpio_res), GFP_KERNEL);
+ 		if (!gpio_res) {
++			if (!pinctrl_only)
++				gpio_free(gpio);
+ 			CAM_ERR(CAM_RES, "Not Enough Mem");
+ 			rc = -ENOMEM;
+ 			goto end;
+@@ -508,6 +547,7 @@
+ 		if (rc) {
+ 			CAM_ERR(CAM_RES,
+ 				"add device to gpio res list failed rc: %d", rc);
++			cam_res_mgr_drop_gpio(gpio_res);
+ 			goto end;
+ 		}
+ 	}
+@@ -523,12 +563,19 @@
+ 		if (pctrl_idx < 0) {
+ 			CAM_ERR(CAM_RES,
+ 				"pctrl_gpio: %u not found", gpio);
++			cam_res_mgr_drop_gpio(gpio_res);
+ 			rc = -EINVAL;
+ 			goto end;
+ 		}
+ 
+ 		/* Update Pinctrl state to active */
+-		cam_res_mgr_shared_pinctrl_select_state(pctrl_idx, true);
++		rc = cam_res_mgr_shared_pinctrl_select_state(pctrl_idx, true);
++		if (rc) {
++			CAM_ERR(CAM_RES, "shared pinctrl gpio %u active failed: %d",
++				gpio, rc);
++			cam_res_mgr_drop_gpio(gpio_res);
++			goto end;
++		}
+ 	}
+ 
+ 	if (gpio_found && cam_res
+@@ -637,9 +684,7 @@
+ 		}
+ 
+ 		CAM_DBG(CAM_RES, "freeing gpio: %u", gpio);
+-		list_del_init(&gpio_res->list);
+-		CAM_MEM_FREE(gpio_res);
+-		gpio_free(gpio);
++		cam_res_mgr_drop_gpio(gpio_res);
+ 	}
+ 
+ 	mutex_unlock(&cam_res->gpio_res_lock);
+@@ -678,6 +723,9 @@
+ 	 */
+ 	if (!found) {
+ 		CAM_ERR(CAM_RES, "gpio: %u not found", gpio);
++		rc = -EINVAL;
++		goto end;
++	} else if (cam_res_mgr_myron_mclk(gpio)) {
+ 		rc = -EINVAL;
+ 		goto end;
+ 	} else if (!cam_res->shared_gpio_enabled) {
+@@ -745,9 +793,9 @@
+ 		cam_res->pctrl_res[i].suspend =
+ 			pinctrl_lookup_state(cam_res->pinctrl,
+ 			pctrl_suspend);
+-		if (IS_ERR_OR_NULL(cam_res->pctrl_res[i].active)) {
++		if (IS_ERR_OR_NULL(cam_res->pctrl_res[i].suspend)) {
+ 			CAM_ERR(CAM_RES,
+-				"Failed to get the active state pinctrl handle");
++				"Failed to get the suspend state pinctrl handle");
+ 			return -EINVAL;
+ 		}
+ 		cam_res->pctrl_res[i].pstatus = PINCTRL_STATUS_GOT;
+@@ -857,6 +905,7 @@
+ 
+ 	dt->shared_pctrl_gpio[0] = gpio[0];
+ 	dt->shared_pctrl_gpio[1] = gpio[1];
++	dt->myron_pinctrl_mclk = true;
+-	CAM_INFO(CAM_RES, "Myron tele GPIO MCLK3=%d RESET=%d", gpio[0], gpio[1]);
++	CAM_INFO(CAM_RES, "Myron tele GPIO MCLK3=%d RESET=%d owner=pinctrl", gpio[0], gpio[1]);
+ 	rc = 0;
+ out:

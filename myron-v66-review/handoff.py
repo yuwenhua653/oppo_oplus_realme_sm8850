@@ -23,6 +23,8 @@ if profile == 'wired':
     hap = graph/'qcom_hv_haptics.ko'
     assert 'qcom,hv-haptics' in value(hap, 'alias')
     assert b'Myron FF ready' in hap.read_bytes()
+    assert b'Myron FF PLAY_EN written' in hap.read_bytes()
+    assert b'owner=pinctrl' in (graph/'camera.ko').read_bytes()
     assert b'Myron tele GPIO MCLK3=' in (graph/'camera.ko').read_bytes()
 signatures = set()
 for name in order:
@@ -55,6 +57,8 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
+    'revision': 'r6',
+    'camera_pinctrl_patch_sha256': hashlib.sha256((B/'myron-v66-review/r6-camera.patch').read_bytes()).hexdigest(),
     'camera_patch_sha256': hashlib.sha256((B/'myron-v66-review/r5-camera.patch').read_bytes()).hexdigest(),
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),

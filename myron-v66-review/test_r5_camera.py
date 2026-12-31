@@ -11,6 +11,7 @@ assert 'return cam_res_mgr_myron_tele_gpios(dt);' in source[end:source.index('st
 pre=r"""
 #include <assert.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,7 +21,7 @@ typedef uint32_t u32;
 #define IS_ENABLED(a) (a)
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 #define CAM_INFO(id,fmt,a,b) do { (void)sizeof(fmt); ++logged; } while (0)
-struct cam_res_mgr_dt {int num_shared_pctrl_gpio;unsigned shared_pctrl_gpio[2];const char *pctrl_name[2];};
+struct cam_res_mgr_dt {int num_shared_pctrl_gpio;unsigned shared_pctrl_gpio[2];const char *pctrl_name[2];int myron_pinctrl_mclk;};
 struct device_node {const char *compat; int refs,available;} nodes[4];
 struct of_phandle_args {struct device_node *np; int args_count; u32 args[2];};
 static int CONFIG_TARGET_PRODUCT_MYRON,logged,cci,slot,master,reset,ncells,missing,reads;
@@ -56,7 +57,7 @@ static int of_get_named_gpio(struct device_node*n,const char*k,int i){assert(n==
 post=r"""
 static int cases;
 static void fixture(void){
- dt=(struct cam_res_mgr_dt){2,{604,617},{"cam_tele","cam_tele"}};
+ dt=(struct cam_res_mgr_dt){2,{604,617},{"cam_tele","cam_tele"},0};
  soc="qcom,canoe";CONFIG_TARGET_PRODUCT_MYRON=1;logged=reads=0;
  nodes[0]=(struct device_node){"qcom,cam-sensor",0,1};
  nodes[1]=(struct device_node){"qcom,cci",0,1};
@@ -71,6 +72,7 @@ static void check(int expect,int changed){
  assert(cam_res_mgr_myron_tele_gpios(&dt)==expect);
  assert(dt.shared_pctrl_gpio[0]==(changed?(unsigned)gpio[0]:a));
  assert(dt.shared_pctrl_gpio[1]==(changed?(unsigned)gpio[1]:b));
+ assert(dt.myron_pinctrl_mclk==changed);
  assert(logged==changed);
  if(!changed&&!expect)assert(!reads);
  for(unsigned i=0;i<ARRAY_SIZE(nodes);i++)assert(!nodes[i].refs);
