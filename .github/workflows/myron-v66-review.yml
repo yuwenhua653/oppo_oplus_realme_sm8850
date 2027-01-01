@@ -67,6 +67,8 @@ jobs:
           git apply myron-v66-review/early-fingerprint.patch
           git apply --check myron-v66-review/r5-haptics.patch
           git apply myron-v66-review/r5-haptics.patch
+          git apply --check myron-v66-review/r10-config.patch
+          git apply myron-v66-review/r10-config.patch
           python3 myron-v66/test-stage.py
           git -C modules apply --check ../myron-v66-review/r5-camera.patch
           git -C modules apply ../myron-v66-review/r5-camera.patch
