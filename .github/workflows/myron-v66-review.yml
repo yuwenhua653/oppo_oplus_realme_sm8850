@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 signed driver build
-run-name: Myron v66 r7 / native EVA imports, session diagnostics and HAP530 recovery
+run-name: Myron v66 r8 / Canoe EVA clock corners and HAP530 feedback
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: cf473574b56a72b4aa6d13fe3ab2a8455d634556
+          ref: 3fa80990102b4e7e8eecfd51ed874599ee6408a1
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -72,7 +72,7 @@ jobs:
           git -C modules apply ../myron-v66-review/r5-camera.patch
           git -C modules apply --check ../myron-v66-review/r6-camera.patch
           git -C modules apply ../myron-v66-review/r6-camera.patch
-          for patch in r7-native-system-eva r7-eva-stage; do
+          for patch in r7-native-system-eva r7-eva-stage r8-eva-route; do
             git -C modules apply --check "../myron-v66-review/$patch.patch"
             git -C modules apply "../myron-v66-review/$patch.patch"
           done
@@ -98,6 +98,8 @@ jobs:
           python3 modules/tools/testing/test_myron_panel_info.py modules --source-only |& tee logs/p11u-source.txt
           python3 kernel/tools/testing/myron-android/tests/test_pm_pstore.py kernel |& tee logs/pm-pstore-regression.txt
           python3 kernel/tools/testing/myron-android/tests/test_reset_runtime.py kernel |& tee logs/reset-runtime-regression.txt
+          python3 kernel/tools/testing/myron-android/tests/test_eva_voltage.py kernel |& tee logs/eva-voltage.txt
+          python3 myron-v66-review/test_r8_mmrm.py kernel modules |& tee logs/eva-mmrm.txt
           python3 kernel/tools/testing/myron-android/tests/test_evacc.py kernel |& tee logs/evacc-regression.txt
           python3 kernel/tools/testing/myron-android/tests/test-scm.py kernel |& tee logs/scm-regression.txt
           python3 kernel/tools/testing/myron-android/tests/test_cdsp_boot.py |& tee logs/cdsp-boot-regression.txt
@@ -171,6 +173,7 @@ jobs:
           source myron-v66/environment.sh
           targets=(drivers/input/fingerprint/mi_fp/{fp_driver,fp_platform,fp_netlink}.o)
           targets+=(drivers/input/misc/qcom-hv-haptics.o)
+          targets+=(drivers/clk/qcom/{camcc-canoe,evacc-canoe}.o)
           targets+=(drivers/input/touchscreen/myron/focaltech_myron.o)
           targets+=(drivers/power/supply/power_supply_sysfs.o)
           targets+=(drivers/usb/dwc3/dwc3-qcom.o drivers/usb/typec/ucsi/ucsi.o drivers/usb/typec/ucsi/ucsi_qti_glink.o)
@@ -273,7 +276,7 @@ jobs:
       - name: Upload signed open source build only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: myron-v66-r7-${{ matrix.profile }}-build-${{ github.run_id }}
+          name: myron-v66-r8-${{ matrix.profile }}-build-${{ github.run_id }}
           path: dist/myron-v66-${{ matrix.profile }}-build.tar.zst
           if-no-files-found: error
           retention-days: 14

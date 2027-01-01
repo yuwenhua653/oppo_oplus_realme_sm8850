@@ -1,0 +1,54 @@
+diff --git a/qcom/opensource/eva-kernel/msm/eva/msm_cvp_clocks.c b/qcom/opensource/eva-kernel/msm/eva/msm_cvp_clocks.c
+index 6ccec0b..7461cdb 100644
+--- a/qcom/opensource/eva-kernel/msm/eva/msm_cvp_clocks.c
++++ b/qcom/opensource/eva-kernel/msm/eva/msm_cvp_clocks.c
+@@ -257,6 +257,7 @@ int msm_cvp_mmrm_set_value_in_range(struct iris_hfi_device *device,
+ 	return rc;
+ }
+ 
++/* Failure paths: 1 MMRM, 2 CCF, 3 ICC, 4 missing ICC client. */
+ int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
+ {
+ 	struct clock_info *cl;
+@@ -283,6 +284,8 @@ int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
+ 				rc = msm_cvp_mmrm_set_value_in_range(device,
+ 					freq_min, freq);
+ 				if (rc) {
++					pr_warn_ratelimited("msm_cvp: av stage=vote rc=%d step=1 path=1 min_hz=%u hz=%u\n",
++							rc, freq_min, freq);
+ 					dprintk(CVP_ERR,
+ 						"Failed set clock %s: %d\n",
+ 						cl->name, rc);
+@@ -295,6 +298,8 @@ int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
+ 					__func__);
+ 				rc = clk_set_rate(cl->clk, freq);
+ 				if (rc) {
++					pr_warn_ratelimited("msm_cvp: av stage=vote rc=%d step=1 path=2 min_hz=%u hz=%u\n",
++							rc, freq_min, freq);
+ 					dprintk(CVP_ERR,
+ 						"Failed set clock %u %s: %d\n",
+ 						freq, cl->name, rc);
+@@ -502,15 +507,21 @@ int cvp_set_bw(struct bus_info *bus, unsigned long bw)
+ {
+ 	int rc = 0;
+ 
+-	if (!bus->client)
++	if (!bus->client) {
++		pr_warn_ratelimited("msm_cvp: av stage=vote rc=%d step=2 path=4 kbps=%lu\n",
++				    -EINVAL, bw);
+ 		return -EINVAL;
++	}
+ 	dprintk(CVP_PWR, "bus->name = %s to bw = %u\n",
+ 			bus->name, bw);
+ 
+ 	rc = icc_set_bw(bus->client, bw, 0);
+-	if (rc)
++	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=vote rc=%d step=2 path=3 kbps=%lu\n",
++				    rc, bw);
+ 		dprintk(CVP_ERR, "Failed voting bus %s to ab %u\n",
+ 			bus->name, bw);
++	}
+ 
+ 	return rc;
+ }

@@ -22,6 +22,11 @@ if profile == 'wired':
     assert order.index('qcom_common') < order.index('qcom_hv_haptics') < order.index('swr_haptics_dlkm')
     hap = graph/'qcom_hv_haptics.ko'
     assert 'qcom,hv-haptics' in value(hap, 'alias')
+    symbol = 'qcom_canoe_eva_clk_get_voltage'
+    assert any(line.split()[1:4] == [symbol, 'vmlinux', 'EXPORT_SYMBOL_GPL'] for line in (K/'Module.symvers').read_text().splitlines())
+    assert symbol.encode() in (graph/'camcc_canoe.ko').read_bytes()
+    assert b'Myron FF summary mode=' in hap.read_bytes()
+    assert b'av stage=vote rc=' in (graph/'msm_eva.ko').read_bytes()
     assert b'Myron FF ready' in hap.read_bytes()
     assert b'Myron FF PLAY_EN written' in hap.read_bytes()
     assert b'Myron FF profile ol_us=' in hap.read_bytes()
@@ -61,7 +66,8 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
-    'revision': 'r7',
+    'revision': 'r8',
+    'eva_route_patch_sha256': hashlib.sha256((B/'myron-v66-review/r8-eva-route.patch').read_bytes()).hexdigest(),
     'eva_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-native-system-eva.patch').read_bytes()).hexdigest(),
     'eva_stage_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-eva-stage.patch').read_bytes()).hexdigest(),
     'camera_pinctrl_patch_sha256': hashlib.sha256((B/'myron-v66-review/r6-camera.patch').read_bytes()).hexdigest(),
@@ -69,7 +75,7 @@ manifest = {
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
-    'next_gate': ('Verify the six matched images against December 21 ROM and retain r6. Hardware validation pending.'
+    'next_gate': ('Verify the six matched images against December 21 ROM and retain r7. Hardware validation pending.'
                   if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
