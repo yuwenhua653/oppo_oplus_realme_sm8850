@@ -1,0 +1,171 @@
+diff --git a/qcom/opensource/eva-kernel/msm/eva/cvp.c b/qcom/opensource/eva-kernel/msm/eva/cvp.c
+--- a/qcom/opensource/eva-kernel/msm/eva/cvp.c
++++ b/qcom/opensource/eva-kernel/msm/eva/cvp.c
+@@ -47,10 +47,11 @@
+ 
+ 	inst = msm_cvp_open(MSM_CVP_USER, current);
+ 	if (!inst) {
+-		dprintk(CVP_ERR, "Failed to create cvp instance\n");
++		pr_warn_ratelimited("msm_cvp: av stage=open rc=%d\n", -ENOMEM);
+ 		return -ENOMEM;
+ 	}
+ 	filp->private_data = inst;
++	pr_info_ratelimited("msm_cvp: av stage=open rc=0\n");
+ 	return 0;
+ }
+ 
+diff --git a/qcom/opensource/eva-kernel/msm/eva/cvp_smem.c b/qcom/opensource/eva-kernel/msm/eva/cvp_smem.c
+--- a/qcom/opensource/eva-kernel/msm/eva/cvp_smem.c
++++ b/qcom/opensource/eva-kernel/msm/eva/cvp_smem.c
+@@ -283,14 +283,18 @@
+ 	size_t i;
+ 
+ 	rc = cvp_pin_buffer_flags(dma_buf, &smem->flags);
+-	if (rc)
++	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=pin rc=%d\n", rc);
+ 		return rc;
++	}
+ 	rc = msm_dma_get_device_address(dma_buf, SZ_4K, &iova, smem->flags,
+ 			&inst->core->resources, &smem->mapping_info);
+ 	/* A successful attachment now prevents a concurrent reclaim. */
+ 	cvp_unpin_buffer(dma_buf);
+-	if (rc)
++	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=map rc=%d\n", rc);
+ 		return rc;
++	}
+ 	smem->size = dma_buf->size;
+ 	smem->device_addr = iova;
+ 	smem->kvaddr = NULL;
+diff --git a/qcom/opensource/eva-kernel/msm/eva/msm_cvp.c b/qcom/opensource/eva-kernel/msm/eva/msm_cvp.c
+--- a/qcom/opensource/eva-kernel/msm/eva/msm_cvp.c
++++ b/qcom/opensource/eva-kernel/msm/eva/msm_cvp.c
+@@ -1116,12 +1116,14 @@
+ 
+ 	rc = msm_cvp_comm_try_state(inst, MSM_CVP_OPEN_DONE);
+ 	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=fw_open rc=%d\n", rc);
+ 		dprintk(CVP_ERR, "Failed to move instance to open done state\n");
+ 		goto fail_create;
+ 	}
+ 
+ 	rc = msm_cvp_secure_sess_check(inst);
+ 	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=secure rc=%d\n", rc);
+ 		dprintk(CVP_WARN,
+ 			"%s: Failed to create session\n", __func__);
+ 		goto fail_create;
+@@ -1129,6 +1131,7 @@
+ 
+ 	rc = cvp_comm_set_arp_buffers(inst);
+ 	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=arp rc=%d\n", rc);
+ 		dprintk(CVP_ERR,
+ 				"Failed to set ARP buffers\n");
+ 		goto fail_init;
+@@ -2316,6 +2319,7 @@
+ 
+ 		rc = session_state_check_init(inst);
+ 		if (rc) {
++			pr_warn_ratelimited("msm_cvp: av stage=auto_create rc=%d\n", rc);
+ 			dprintk(CVP_ERR,
+ 				"Incorrect session state %d for command %#x",
+ 				inst->state, arg->type);
+diff --git a/qcom/opensource/eva-kernel/msm/eva/msm_cvp_core.c b/qcom/opensource/eva-kernel/msm/eva/msm_cvp_core.c
+--- a/qcom/opensource/eva-kernel/msm/eva/msm_cvp_core.c
++++ b/qcom/opensource/eva-kernel/msm/eva/msm_cvp_core.c
+@@ -252,6 +252,8 @@
+ 
+ 	return inst;
+ fail_init:
++	if (session_type == MSM_CVP_USER)
++		pr_warn_ratelimited("msm_cvp: av stage=open_init rc=%d\n", rc);
+ 	kref_put(&inst->kref, close_helper);
+ err_invalid_core:
+ 	return NULL;
+diff --git a/qcom/opensource/eva-kernel/msm/eva/msm_cvp_ioctl.c b/qcom/opensource/eva-kernel/msm/eva/msm_cvp_ioctl.c
+--- a/qcom/opensource/eva-kernel/msm/eva/msm_cvp_ioctl.c
++++ b/qcom/opensource/eva-kernel/msm/eva/msm_cvp_ioctl.c
+@@ -604,6 +604,38 @@
+ 	return rc;
+ }
+ 
++/* Use fixed labels, never user strings, file descriptors or session IDs. */
++static const char *cvp_ioctl_stage(const struct eva_kmd_arg *arg)
++{
++	switch (arg->type) {
++	case EVA_KMD_SESSION_CONTROL:
++		switch (arg->data.session_ctrl.ctrl_type) {
++		case SESSION_CREATE:
++			return "create";
++		case SESSION_START:
++			return "start";
++		default:
++			return "control";
++		}
++	case EVA_KMD_REGISTER_BUFFER:
++		return arg->data.regbuf.index ? "register_dsp" : "register_wncc";
++	case EVA_KMD_SET_SYS_PROPERTY:
++		return "set_property";
++	case EVA_KMD_GET_SYS_PROPERTY:
++		return "get_property";
++	case EVA_KMD_UPDATE_POWER:
++		return "power";
++	case EVA_KMD_SEND_CMD_PKT:
++		return "send";
++	case EVA_KMD_SEND_FENCE_CMD_PKT:
++		return "fence";
++	case EVA_KMD_RECEIVE_MSG_PKT:
++		return "receive";
++	default:
++		return "ioctl";
++	}
++}
++
+ static long cvp_ioctl(struct msm_cvp_inst *inst,
+ 	unsigned int cmd, unsigned long arg)
+ {
+@@ -616,10 +648,13 @@
+ 	}
+ 
+ 	karg = kzalloc(sizeof(*karg), GFP_KERNEL);
+-	if (!karg)
++	if (!karg) {
++		pr_warn_ratelimited("msm_cvp: av stage=ioctl_alloc rc=%d\n", -ENOMEM);
+ 		return -ENOMEM;
++	}
+ 
+ 	if (convert_from_user(karg, arg, inst)) {
++		pr_warn_ratelimited("msm_cvp: av stage=copy_in rc=%d\n", -EFAULT);
+ 		dprintk_rl(CVP_ERR, "%s: failed to get from user cmd %x\n",
+ 			__func__, karg->type);
+ 		kfree(karg);
+@@ -649,6 +684,8 @@
+ 	}
+ 	rc = msm_cvp_private((void *)inst, cmd, karg);
+ 	if (rc) {
++		pr_warn_ratelimited("msm_cvp: av stage=%s rc=%d\n",
++				    cvp_ioctl_stage(karg), rc);
+ 		dprintk(CVP_ERR, "%s: failed cmd type %x %d\n",
+ 			__func__, karg->type, rc);
+ 		kfree(karg);
+@@ -656,12 +693,18 @@
+ 	}
+ 
+ 	if (convert_to_user(karg, arg)) {
++		pr_warn_ratelimited("msm_cvp: av stage=copy_out rc=%d\n", -EFAULT);
+ 		dprintk(CVP_ERR, "%s: failed to copy to user cmd %x\n",
+ 			__func__, karg->type);
+ 		kfree(karg);
+ 		return -EFAULT;
+ 	}
+ 
++	if (karg->type == EVA_KMD_SESSION_CONTROL &&
++	    (karg->data.session_ctrl.ctrl_type == SESSION_CREATE ||
++	     karg->data.session_ctrl.ctrl_type == SESSION_START))
++		pr_info_ratelimited("msm_cvp: av stage=%s rc=0\n", cvp_ioctl_stage(karg));
++
+ 	kfree(karg);
+ 	return rc;
+ }

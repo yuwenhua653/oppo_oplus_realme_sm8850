@@ -1,0 +1,106 @@
+diff --git a/qcom/opensource/securemsm-kernel/smmu-proxy/qti-smmu-proxy-canoe.c b/qcom/opensource/securemsm-kernel/smmu-proxy/qti-smmu-proxy-canoe.c
+--- a/qcom/opensource/securemsm-kernel/smmu-proxy/qti-smmu-proxy-canoe.c
++++ b/qcom/opensource/securemsm-kernel/smmu-proxy/qti-smmu-proxy-canoe.c
+@@ -3,6 +3,7 @@
+ #include <linux/compat.h>
+ #include <linux/delay.h>
+ #include <linux/dma-buf.h>
++#include <linux/dma-heap-system.h>
+ #include "canoe-membuf.h"
+ #include <linux/firmware/qcom/camera-dmabuf.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+@@ -492,21 +493,36 @@
+ 
+ int qcom_camera_eva_pin(struct dma_buf *buf, enum qcom_camera_region *region)
+ {
++	int ret;
++
+ 	if (!buf || !region)
+ 		return -EINVAL;
+ 	if (camera_owns(buf))
+ 		return camera_eva_region(buf, region);
+-	/* The wrapper lock covers classification and the LEND/RECLAIM exclusion.
+-	 * Unknown exporters return EXDEV; they must not be guessed to be HLOS.
++	/* Classify wrappers under their lock first. Testing them with the
++	 * system heap helper would commit a fresh wrapper to HLOS too early.
++	 * Only a non-wrapper can return -EXDEV here. The native system and
++	 * system-uncached exporters cannot lend and need no ownership pin.
+ 	 */
+-	return qcom_camera_heap_transaction(buf, QCOM_HEAP_PIN, camera_eva_query, region);
++	ret = qcom_camera_heap_transaction(buf, QCOM_HEAP_PIN, camera_eva_query, region);
++	if (ret != -EXDEV || !dma_heap_is_system_buffer(buf))
++		return ret;
++	*region = QCOM_CAM_HOST;
++	pr_info_once("msm_cvp: native system heap import accepted\n");
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(qcom_camera_eva_pin);
+ 
+ void qcom_camera_eva_unpin(struct dma_buf *buf)
+ {
+-	if (!camera_owns(buf))
+-		WARN_ON(qcom_camera_heap_transaction(buf, QCOM_HEAP_UNPIN, NULL, NULL));
++	int ret;
++
++	if (camera_owns(buf))
++		return;
++	ret = qcom_camera_heap_transaction(buf, QCOM_HEAP_UNPIN, NULL, NULL);
++	if (ret == -EXDEV && dma_heap_is_system_buffer(buf))
++		return;
++	WARN_ON(ret);
+ }
+ EXPORT_SYMBOL_GPL(qcom_camera_eva_unpin);
+ 
+diff --git a/tools/testing/eva_memory_pin.c b/tools/testing/eva_memory_pin.c
+--- a/tools/testing/eva_memory_pin.c
++++ b/tools/testing/eva_memory_pin.c
+@@ -26,7 +26,10 @@
+  bool host_used;
+ };
+ struct camera_buffer { bool peripheral; unsigned count; struct { uint16_t vmid; unsigned perms; } acl[2]; };
+-static const int canoe_ops, camera_ops;
++static const int canoe_ops, camera_ops, system_heap_buf_ops;
++#define CONFIG_QCOM_CANOE_SMCINVOKE 1
++static unsigned int native_hits;
++#define pr_info_once(...) (++native_hits)
+ typedef int (*qcom_camera_heap_fn)(struct dma_buf **, struct dma_buf **, void *);
+ static void mutex_lock(int *lock) { assert(!*lock); *lock=1; }
+ static void mutex_unlock(int *lock) { assert(*lock); *lock=0; }
+@@ -42,11 +45,17 @@
+  struct dma_buf protected={&camera_ops,&cb}, ordinary={}, alien={};
+  struct canoe_heap_buffer heap={.backing=&ordinary};
+  struct dma_buf wrapper={&canoe_ops,&heap};
++ struct dma_buf native={&system_heap_buf_ops,NULL};
+  enum qcom_camera_region region=QCOM_CAM_LEGACY;
+  u32 flags=SMEM_SECURE|SMEM_CAMERA|0x100;
+  int calls=0;
++ /* Both system and system-uncached use this exporter. No wrapper to pin. */
++ assert(!cvp_pin_buffer_flags(&native,&flags));
++ assert(flags==0x100 && native_hits==1);
++ cvp_unpin_buffer(&native);
++ flags=SMEM_SECURE|SMEM_CAMERA|0x100;
+  assert(!cvp_pin_buffer_flags(&wrapper,&flags));
+- assert(flags==0x100 && heap.import_pins==1);
++ assert(flags==0x100 && heap.import_pins==1 && !heap.host_used);
+  assert(qcom_camera_heap_transaction(&wrapper,QCOM_HEAP_LEND,change,&calls)==-EBUSY);
+  assert(qcom_camera_heap_transaction(&wrapper,QCOM_HEAP_RECLAIM,change,&calls)==-EBUSY);
+  assert(!calls);
+@@ -89,5 +98,5 @@
+  assert(qcom_camera_eva_pin(&wrapper,&region)==-EOVERFLOW && heap.import_pins==UINT_MAX);
+  heap.import_pins=0; heap.secure=&alien;
+  assert(qcom_camera_eva_pin(&wrapper,&region)==-EOPNOTSUPP && !heap.import_pins);
+- assert(!heap.lock);
++ assert(!heap.lock && !heap.host_used && native_hits==1);
+ }
+diff --git a/tools/testing/test_eva_native_memory.py b/tools/testing/test_eva_native_memory.py
+--- a/tools/testing/test_eva_native_memory.py
++++ b/tools/testing/test_eva_native_memory.py
+@@ -26,7 +26,7 @@
+  'cpu': functions(eva/'cvp_smem.c', ['msm_cvp_smem_cache_operations']) + functions(eva/'msm_cvp_buf.c', ['msm_cvp_dma_buf_vmap', 'msm_cvp_dma_buf_vunmap']),
+  'map': functions(eva/'cvp_smem.c', ['cvp_validate_dma_span', 'msm_dma_get_device_address', 'msm_dma_put_device_address']),
+  'span': functions(eva/'cvp_smem.c', ['cvp_validate_dma_span']),
+- 'pin': enums + '\n' + functions(a.kernel/'drivers/dma-buf/heaps/canoe_camera_heap.c', ['qcom_camera_heap_transaction']) + functions(proxy, ['camera_eva_region', 'camera_eva_query', 'qcom_camera_eva_pin', 'qcom_camera_eva_unpin']) + functions(eva/'cvp_smem.c', ['cvp_pin_buffer_flags', 'cvp_unpin_buffer']),
++ 'pin': enums + '\n' + functions(a.kernel/'drivers/dma-buf/heaps/canoe_camera_heap.c', ['qcom_camera_heap_host_buffer', 'qcom_camera_heap_transaction']) + functions(a.kernel/'drivers/dma-buf/heaps/system_heap.c', ['dma_heap_is_system_buffer']) + functions(proxy, ['camera_eva_region', 'camera_eva_query', 'qcom_camera_eva_pin', 'qcom_camera_eva_unpin']) + functions(eva/'cvp_smem.c', ['cvp_pin_buffer_flags', 'cvp_unpin_buffer']),
+  'alloc': enums + '\n' + functions(eva/'cvp_smem.c', ['cvp_alloc_buffer', 'alloc_dma_mem']),
+ }
+ with tempfile.TemporaryDirectory() as tmp:

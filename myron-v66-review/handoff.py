@@ -24,6 +24,10 @@ if profile == 'wired':
     assert 'qcom,hv-haptics' in value(hap, 'alias')
     assert b'Myron FF ready' in hap.read_bytes()
     assert b'Myron FF PLAY_EN written' in hap.read_bytes()
+    assert b'Myron FF profile ol_us=' in hap.read_bytes()
+    assert b'Myron FF gain src=' in hap.read_bytes()
+    assert b'av stage=pin rc=' in (graph/'msm_eva.ko').read_bytes()
+    assert b'native system heap import accepted' in (graph/'smmu_proxy_dlkm.ko').read_bytes()
     assert b'owner=pinctrl' in (graph/'camera.ko').read_bytes()
     assert b'Myron tele GPIO MCLK3=' in (graph/'camera.ko').read_bytes()
 signatures = set()
@@ -57,13 +61,15 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
-    'revision': 'r6',
+    'revision': 'r7',
+    'eva_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-native-system-eva.patch').read_bytes()).hexdigest(),
+    'eva_stage_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-eva-stage.patch').read_bytes()).hexdigest(),
     'camera_pinctrl_patch_sha256': hashlib.sha256((B/'myron-v66-review/r6-camera.patch').read_bytes()).hexdigest(),
     'camera_patch_sha256': hashlib.sha256((B/'myron-v66-review/r5-camera.patch').read_bytes()).hexdigest(),
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
-    'next_gate': ('Verify the six matched images against December 21 ROM and retain r5. Hardware validation pending.'
+    'next_gate': ('Verify the six matched images against December 21 ROM and retain r6. Hardware validation pending.'
                   if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
