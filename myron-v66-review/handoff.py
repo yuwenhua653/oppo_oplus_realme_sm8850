@@ -29,7 +29,7 @@ if profile == 'wired':
     assert b'av stage=vote rc=' in (graph/'msm_eva.ko').read_bytes()
     assert b'run_us=%u end=%u gain=%u gain_rc=%d burst=%u fast_recheck=%u' in hap.read_bytes()
     camera = (graph/'camera.ko').read_bytes()
-    for stage in 'crm_open schedule apply isp_start stream_on sensor_start csid_sof ife_sof done fence csid_fault ife_fault link_enter link isp_hw_enter isp_hw ife_acquire_enter ife_acquire isp_config_enter isp_config ife_prepare_enter ife_prepare icp_acquire_enter icp_acquire icp_start_enter icp_start icp_config_enter icp_config sensor_config_enter sensor_config isp_start_enter sensor_start_enter'.split():
+    for stage in 'crm_open schedule apply isp_start stream_on sensor_start csid_sof ife_sof done fence csid_fault ife_fault link_enter link isp_hw_enter isp_hw ife_acquire_enter ife_acquire isp_config_enter isp_config ife_prepare_enter ife_prepare icp_acquire_enter icp_acquire icp_start_enter icp_start icp_config_enter icp_config sensor_config_enter sensor_config isp_start_enter sensor_start_enter main_mode_enter main_mode sensor_packet_error isp_dev_ioctl icp_dev_ioctl hw_ioctl_enter hw_ioctl link_ioctl_enter link_ioctl crm_flush_enter crm_flush isp_flush_enter isp_flush icp_flush_enter icp_flush'.split():
         assert ('myron_camera: av stage=' + stage + ' rc=').encode() in camera, stage
     assert b'Myron FF ready' in hap.read_bytes()
     assert b'Myron FF PLAY_EN written' in hap.read_bytes()
@@ -61,16 +61,26 @@ for soc in ('canoe', 'canoep'):
     assert 'PASS mi_fp PL061 probe, 3 devices, vendor ABI, netlink, HAL and IPC reopen ' + soc in results
     assert 'PASS QEMU virt: signed module insertion for 153 modules, unsigned negative control, QRTR and Android shared memory' in results
     (dest/'validation'/name).write_text('PASS mi_fp PL061\nPASS 153 modules\n')
+config = (K/'.config').read_text().splitlines()
+assert '# CONFIG_QCOM_MYRON_CDSP_DIAGNOSTIC_HOLD is not set' in config
+assert 'CONFIG_QCOM_MYRON_PAS_CDSP=y' in config
+assert 'CONFIG_QCOM_MYRON_FASTRPC=m' in config
+assert order.index('qcom_q6v5_pas') < order.index('frpc_adsprpc') < order.index('camera')
+assert b'cdsp diagnostic hold active' not in (graph/'qcom_q6v5_pas.ko').read_bytes()
+assert b'dma_heap_is_system_buffer' in (graph/'frpc_adsprpc.ko').read_bytes()
 manifest = {
     'build': 66,
     'build_profile': profile,
     'qrtr_max_lookups': 128,
-    'cdsp_diagnostic_hold': True,
+    'cdsp_diagnostic_hold': False,
     'devicetrees_commit': 'b1df0937d1f22256136ecafbf8646854e713da35',
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
-    'revision': 'r9',
+    'revision': 'r10',
+    'fastrpc_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-fastrpc.patch').read_bytes()).hexdigest(),
+    'camera_ioctl_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-ioctl-path.patch').read_bytes()).hexdigest(),
+    'icp_error_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-icp-errno.patch').read_bytes()).hexdigest(),
     'camera_path_patch_sha256': hashlib.sha256((B/'myron-v66-review/r9-camera-path.patch').read_bytes()).hexdigest(),
     'eva_route_patch_sha256': hashlib.sha256((B/'myron-v66-review/r8-eva-route.patch').read_bytes()).hexdigest(),
     'eva_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-native-system-eva.patch').read_bytes()).hexdigest(),
@@ -80,7 +90,7 @@ manifest = {
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
-    'next_gate': ('Verify the six matched images against December 21 ROM and retain r8. Hardware validation pending.'
+    'next_gate': ('Verify the six matched images against December 21 ROM and retain r9. Hardware validation pending.'
                   if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

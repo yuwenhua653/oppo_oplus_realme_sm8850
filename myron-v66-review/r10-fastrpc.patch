@@ -1,0 +1,82 @@
+--- a/qcom/opensource/dsp-kernel/dsp/fastrpc.c
++++ b/qcom/opensource/dsp-kernel/dsp/fastrpc.c
+@@ -35,6 +35,8 @@
+ #define FRPC_HAS_MEM_BUF 1
+ #include <linux/mem-buf.h>
+ #include <soc/qcom/secure_buffer.h>
++#elif IS_ENABLED(CONFIG_QCOM_MYRON_FASTRPC)
++#include <linux/dma-heap-system.h>
+ #endif
+ #include "fastrpc_shared.h"
+ #include <linux/platform_device.h>
+@@ -1533,17 +1535,18 @@
+ 		isess = &cctx->session[i];
+ 
+ 		/*
+-		 * If the extended-map context bank supports SID sharing, then
+-		 * allow client-apps requesting extended mapping to share that
+-		 * context bank.
++		 * Sharing an extended-map SID is a property of this candidate.
++		 * A shared bank can precede the root and user banks in DT order.
++		 * Do not carry its sharing mode over to other banks.
+ 		 */
+-		if (isess->pd_type == EXT_MAP_PD_TYPE && isess->sharedcb)
+-			sharedcb = true;
++		if (isess->sharedcb != sharedcb &&
++		    !(pd_type == EXT_MAP_PD_TYPE &&
++		      isess->pd_type == EXT_MAP_PD_TYPE && isess->sharedcb))
++			continue;
+ 
+ 		if ((isess->usecount == 0 || isess->smmucount > 1) &&
+ 			isess->smmucb[DEFAULT_SMMU_IDX].valid &&
+ 			isess->secure == secure &&
+-			isess->sharedcb == sharedcb &&
+ 			(pd_type == DEFAULT_UNUSED || isess->pd_type == pd_type || secure)) {
+ 			session = isess;
+ 			/*
+@@ -1606,10 +1609,28 @@
+ 	 * Never guess permissions for unknown or secure heap clients.
+ 	 */
+ 	*exclusive_access = false;
++#if IS_ENABLED(CONFIG_QCOM_MYRON_FASTRPC)
++	/* Only an unloaned qcom,system wrapper may enter the host path.
++	 * Check the heap name before committing the buffer to HLOS, as
++	 * display buffers can use the same wrapper. Host use permanently
++	 * excludes later lending, even if a subsequent attach fails.
++	 */
++	if (buf->ops != &fastrpc_dma_buf_ops) {
++		const char *name = buf->exp_name;
++
++		if (!name || (strcmp(name, "system") &&
++			      strcmp(name, "system-uncached") &&
++			      strcmp(name, "qcom,system")))
++			return -EOPNOTSUPP;
++		if (!dma_heap_is_system_buffer(buf))
++			return -EOPNOTSUPP;
++	}
++#else
+ 	if (buf->ops != &fastrpc_dma_buf_ops &&
+ 	    (!buf->exp_name || (strcmp(buf->exp_name, "system") &&
+ 				strcmp(buf->exp_name, "system-uncached"))))
+ 		return -EOPNOTSUPP;
++#endif
+ 	*exclusive_access = true;
+ 	return 0;
+ #else
+@@ -1651,6 +1672,16 @@
+ 	bool exclusive_access = false;
+ 	struct device *dev = map->fl->cctx->dev;
+ 
++#if IS_ENABLED(CONFIG_QCOM_MYRON_FASTRPC) && !defined(FRPC_HAS_MEM_BUF)
++	/* The wrapper describes ordinary host pages, not a physical
++	 * carveout. Keep secure assignments and NOMAP out of this path.
++	 */
++	if (map->buf->exp_name && !strcmp(map->buf->exp_name, "qcom,system") &&
++	    (!map->fl->cctx->domain || map->fl->cctx->domain->type != FASTRPC_NSP ||
++	     (map->attr & (FASTRPC_ATTR_SECUREMAP | FASTRPC_ATTR_NOMAP)) ||
++	     map->flags == FASTRPC_MAP_FD_NOMAP))
++		return -EBADFD;
++#endif
+ 	err = get_buffer_attr(map->buf, &exclusive_access);
+ 	if (err) {
+ 		dev_err(dev, "failed to obtain buffer attributes for fd %d ret %d\n", map->fd, err);

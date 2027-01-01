@@ -1,0 +1,14 @@
+--- a/qcom/opensource/camera-kernel/drivers/cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.c
+@@ -9191,8 +9191,10 @@
+ 
+ 	mutex_lock(&hw_mgr->hw_mgr_mutex);
+ 	ctx_id = cam_icp_mgr_allocate_ctx(hw_mgr);
+-	if (ctx_id < 0)
++	if (ctx_id < 0) {
++		rc = ctx_id;
+ 		goto end;
++	}
+ 
+ 	mutex_lock(&hw_mgr->ctx_mutex[ctx_id]);
+ 	ctx_data = hw_mgr->ctx_data[ctx_id];

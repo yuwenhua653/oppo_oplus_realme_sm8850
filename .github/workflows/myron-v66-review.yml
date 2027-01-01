@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 signed driver build
-run-name: Myron v66 r9 / camera frame path and composed feedback timing
+run-name: Myron v66 r10 / deferred camera CDSP, FastRPC and stream setup
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 6b31684697fe7b27e49826afe7095ce7a122139c
+          ref: cc578ef9e493f07d0e159fd94590606d23cdb8a9
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -80,6 +80,13 @@ jobs:
           python3 myron-v66-review/test_r7_eva.py
           python3 myron-v66-review/test_r5_camera.py modules
           python3 myron-v66-review/test_r6_camera.py modules kernel
+          for patch in r10-fastrpc r10-ioctl-path r10-icp-errno; do
+            git -C modules apply --check "../myron-v66-review/$patch.patch"
+            git -C modules apply "../myron-v66-review/$patch.patch"
+          done
+          python3 myron-v66-review/test_r10_fastrpc_session.py
+          python3 myron-v66-review/test_r10_fastrpc_heap.py --kernel kernel
+          python3 myron-v66-review/test_r10_ioctl.py modules
           mkdir -p toolchains logs out/kernel dist
           df -h . | tee logs/disk.txt
           free -h | tee logs/memory.txt
@@ -161,7 +168,7 @@ jobs:
           else
             cp myron-v63/v48.config out/kernel/.config
           fi
-          kernel/scripts/config --file out/kernel/.config -e QCOM_CPUCP_V2 -e REGULATOR_QTI_OCP_NOTIFIER -e SM_EVACC_CANOE -e QCOM_MYRON_CDSP_DIAGNOSTIC_HOLD -e I2C_QCOM_GENI -e I2C_MYRON_QUP4_NFC -m QCOM_STATS -m FINGERPRINT_MI_FP -m INPUT_QCOM_HV_HAPTICS
+          kernel/scripts/config --file out/kernel/.config -e QCOM_CPUCP_V2 -e REGULATOR_QTI_OCP_NOTIFIER -e SM_EVACC_CANOE -d QCOM_MYRON_CDSP_DIAGNOSTIC_HOLD -e I2C_QCOM_GENI -e I2C_MYRON_QUP4_NFC -m QCOM_STATS -m FINGERPRINT_MI_FP -m INPUT_QCOM_HV_HAPTICS
           make -C kernel O="$GITHUB_WORKSPACE/out/kernel" olddefconfig | tee logs/config.txt
           grep -Fx 'CONFIG_INPUT_QCOM_HV_HAPTICS=m' out/kernel/.config
           grep -Fx 'CONFIG_NVMEM_SPMI_SDAM=y' out/kernel/.config
@@ -173,7 +180,7 @@ jobs:
           set -euo pipefail
           source myron-v66/environment.sh
           targets=(drivers/input/fingerprint/mi_fp/{fp_driver,fp_platform,fp_netlink}.o)
-          targets+=(drivers/input/misc/qcom-hv-haptics.o)
+          targets+=(drivers/input/misc/qcom-hv-haptics.o drivers/remoteproc/qcom_q6v5_pas.o)
           targets+=(drivers/clk/qcom/{camcc-canoe,evacc-canoe}.o)
           targets+=(drivers/input/touchscreen/myron/focaltech_myron.o)
           targets+=(drivers/power/supply/power_supply_sysfs.o)
@@ -277,7 +284,7 @@ jobs:
       - name: Upload signed open source build only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: myron-v66-r9-${{ matrix.profile }}-build-${{ github.run_id }}
+          name: myron-v66-r10-${{ matrix.profile }}-build-${{ github.run_id }}
           path: dist/myron-v66-${{ matrix.profile }}-build.tar.zst
           if-no-files-found: error
           retention-days: 14

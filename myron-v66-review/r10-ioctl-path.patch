@@ -1,0 +1,152 @@
+--- a/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_myron_av.h
++++ b/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_myron_av.h
+@@ -47,13 +47,28 @@
+ 	CAM_AV_sensor_config,
+ 	CAM_AV_isp_start_enter,
+ 	CAM_AV_sensor_start_enter,
++	CAM_AV_main_mode_enter,
++	CAM_AV_main_mode,
++	CAM_AV_sensor_packet_error,
++	CAM_AV_isp_dev_ioctl,
++	CAM_AV_icp_dev_ioctl,
++	CAM_AV_hw_ioctl_enter,
++	CAM_AV_hw_ioctl,
++	CAM_AV_link_ioctl_enter,
++	CAM_AV_link_ioctl,
++	CAM_AV_crm_flush_enter,
++	CAM_AV_crm_flush,
++	CAM_AV_isp_flush_enter,
++	CAM_AV_isp_flush,
++	CAM_AV_icp_flush_enter,
++	CAM_AV_icp_flush,
+ };
+ 
+ static inline bool cam_myron_av_first(enum cam_myron_av_stage stage, int rc)
+ {
+ 	unsigned long *seen = &cam_myron_av_seen[!!rc];
+ 
+-	return IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) &&
++	return IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) && stage < BITS_PER_LONG &&
+ 		!test_bit(stage, seen) &&
+ 		!test_and_set_bit(stage, seen);
+ }
+--- a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_sensor/cam_sensor_core.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_sensor/cam_sensor_core.c
+@@ -1404,6 +1404,7 @@
+ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ 	void *arg)
+ {
++	bool myron_main_mode = false;
+ 	int rc = 0, pkt_opcode = 0;
+ 	struct cam_control *cmd = (struct cam_control *)arg;
+ 	struct cam_sensor_power_ctrl_t *power_info = NULL;
+@@ -1802,6 +1803,13 @@
+ 					s_ctrl->sensor_name, rc);
+ 			goto release_mutex;
+ 		}
++		/* Slot 0 can submit several config packets before mode metadata. */
++		myron_main_mode = IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) &&
++			!s_ctrl->soc_info.index && s_ctrl->is_res_info_updated &&
++			!s_ctrl->last_updated_req;
++		if (myron_main_mode)
++			CAM_MYRON_AV(main_mode_enter, 0);
++
+ 		if (s_ctrl->i2c_data.init_settings.is_settings_valid &&
+ 			(s_ctrl->i2c_data.init_settings.request_id == 0)) {
+ 
+@@ -1946,6 +1954,10 @@
+ 	}
+ 
+ release_mutex:
++	if (myron_main_mode)
++		CAM_MYRON_AV(main_mode, rc);
++	if (cmd->op_code == CAM_CONFIG_DEV && rc)
++		CAM_MYRON_AV(sensor_packet_error, rc);
+ 	if (cmd->op_code == CAM_START_DEV)
+ 		CAM_MYRON_AV(sensor_start, rc);
+ 	cam_sensor_util_release_read_buf(&(s_ctrl->read_buf_list));
+--- a/qcom/opensource/camera-kernel/drivers/cam_core/cam_node.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_core/cam_node.c
+@@ -900,6 +900,16 @@
+ 		return -EINVAL;
+ 
+ 	CAM_DBG(CAM_CORE, "handle cmd %d", cmd->op_code);
++
++	if (cmd->op_code == CAM_ACQUIRE_HW)
++		CAM_MYRON_AV(hw_ioctl_enter, 0);
++	if (IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) &&
++		cmd->op_code == CAM_FLUSH_REQ && node && node->ctx_size && node->ctx_list) {
++		if (node->ctx_list[0].dev_id == CAM_ISP)
++			CAM_MYRON_AV(isp_flush_enter, 0);
++		if (node->ctx_list[0].dev_id == CAM_ICP)
++			CAM_MYRON_AV(icp_flush_enter, 0);
++	}
+ 
+ 	switch (cmd->op_code) {
+ 	case CAM_QUERY_CAP:
+@@ -1270,5 +1280,23 @@
+ 		rc = -EINVAL;
+ 	}
+ 
++	if (cmd->op_code == CAM_ACQUIRE_HW)
++		CAM_MYRON_AV(hw_ioctl, rc);
++	if (IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) &&
++		(cmd->op_code == CAM_ACQUIRE_DEV || cmd->op_code == CAM_ACQUIRE_DEV_V2 ||
++		 cmd->op_code == CAM_FLUSH_REQ) && node && node->ctx_size && node->ctx_list) {
++		if (cmd->op_code == CAM_FLUSH_REQ) {
++			if (node->ctx_list[0].dev_id == CAM_ISP)
++				CAM_MYRON_AV(isp_flush, rc);
++			if (node->ctx_list[0].dev_id == CAM_ICP)
++				CAM_MYRON_AV(icp_flush, rc);
++		} else {
++			if (node->ctx_list[0].dev_id == CAM_ISP)
++				CAM_MYRON_AV(isp_dev_ioctl, rc);
++			if (node->ctx_list[0].dev_id == CAM_ICP)
++				CAM_MYRON_AV(icp_dev_ioctl, rc);
++		}
++	}
++
+ 	return rc;
+ }
+--- a/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_req_mgr_dev.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_req_mgr_dev.c
+@@ -414,7 +414,7 @@
+ 	return 0;
+ }
+ 
+-static long cam_private_ioctl(struct file *file, void *fh,
++static long cam_private_ioctl_impl(struct file *file, void *fh,
+ 	bool valid_prio, unsigned int cmd, void *arg)
+ {
+ 	int rc = 0;
+@@ -911,6 +911,30 @@
+ 		rc = -ENOIOCTLCMD;
+ 	}
+ 
++	return rc;
++}
++
++static long cam_private_ioctl(struct file *file, void *fh,
++	bool valid_prio, unsigned int cmd, void *arg)
++{
++	struct cam_control *ctl = arg;
++	long rc;
++	bool link, flush;
++
++	if (!IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) || !ctl || cmd != VIDIOC_CAM_CONTROL)
++		return cam_private_ioctl_impl(file, fh, valid_prio, cmd, arg);
++
++	link = ctl->op_code == CAM_REQ_MGR_LINK || ctl->op_code == CAM_REQ_MGR_LINK_V2;
++	flush = ctl->op_code == CAM_REQ_MGR_FLUSH_REQ;
++	if (link)
++		CAM_MYRON_AV(link_ioctl_enter, 0);
++	if (flush)
++		CAM_MYRON_AV(crm_flush_enter, 0);
++	rc = cam_private_ioctl_impl(file, fh, valid_prio, cmd, arg);
++	if (link)
++		CAM_MYRON_AV(link_ioctl, rc);
++	if (flush)
++		CAM_MYRON_AV(crm_flush, rc);
+ 	return rc;
+ }
+ 
