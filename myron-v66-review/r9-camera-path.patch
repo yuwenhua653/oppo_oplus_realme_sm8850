@@ -1,0 +1,456 @@
+--- /dev/null
++++ b/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_myron_av.h
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef CAM_MYRON_AV_H
++#define CAM_MYRON_AV_H
++
++#include <linux/bitops.h>
++#include <linux/printk.h>
++
++/*
++ * A CRM open covers the complete pipeline, possibly multiple sensors.
++ * Record only the first zero and first nonzero result at each stage.
++ * No request IDs, addresses or per-frame logging.
++ * *_enter denotes entry only, rc=0 has no success meaning. A fault
++ * marker records an error event, rc is the dispatcher's return value.
++ */
++extern unsigned long cam_myron_av_seen[2];
++
++enum cam_myron_av_stage {
++	CAM_AV_crm_open,
++	CAM_AV_schedule,
++	CAM_AV_apply,
++	CAM_AV_isp_start,
++	CAM_AV_stream_on,
++	CAM_AV_sensor_start,
++	CAM_AV_csid_sof,
++	CAM_AV_ife_sof,
++	CAM_AV_done,
++	CAM_AV_fence,
++	CAM_AV_csid_fault,
++	CAM_AV_ife_fault,
++	CAM_AV_link_enter,
++	CAM_AV_link,
++	CAM_AV_isp_hw_enter,
++	CAM_AV_isp_hw,
++	CAM_AV_ife_acquire_enter,
++	CAM_AV_ife_acquire,
++	CAM_AV_isp_config_enter,
++	CAM_AV_isp_config,
++	CAM_AV_ife_prepare_enter,
++	CAM_AV_ife_prepare,
++	CAM_AV_icp_acquire_enter,
++	CAM_AV_icp_acquire,
++	CAM_AV_icp_start_enter,
++	CAM_AV_icp_start,
++	CAM_AV_icp_config_enter,
++	CAM_AV_icp_config,
++	CAM_AV_sensor_config_enter,
++	CAM_AV_sensor_config,
++	CAM_AV_isp_start_enter,
++	CAM_AV_sensor_start_enter,
++};
++
++static inline bool cam_myron_av_first(enum cam_myron_av_stage stage, int rc)
++{
++	unsigned long *seen = &cam_myron_av_seen[!!rc];
++
++	return IS_ENABLED(CONFIG_TARGET_PRODUCT_MYRON) &&
++		!test_bit(stage, seen) &&
++		!test_and_set_bit(stage, seen);
++}
++
++#define CAM_MYRON_AV(stage, result) do {				\
++	int av_rc = (result);						\
++									\
++	if (cam_myron_av_first(CAM_AV_##stage, av_rc))			\
++		pr_info("myron_camera: av stage=" #stage " rc=%d\n", av_rc); \
++} while (0)
++
++#endif /* CAM_MYRON_AV_H */
+--- a/qcom/opensource/camera-kernel/drivers/cam_core/cam_node.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_core/cam_node.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/debugfs.h>
++#include "cam_myron_av.h"
+ #include <linux/videodev2.h>
+ #include <linux/uaccess.h>
+ 
+@@ -133,7 +134,11 @@
+ 		goto free_ctx;
+ 	}
+ 
++	if (ctx->dev_id == CAM_ICP)
++		CAM_MYRON_AV(icp_acquire_enter, 0);
+ 	rc = cam_context_handle_acquire_dev(ctx, acquire);
++	if (ctx->dev_id == CAM_ICP)
++		CAM_MYRON_AV(icp_acquire, rc);
+ 	if (rc) {
+ 		CAM_ERR(CAM_CORE, "Acquire device failed for node %s",
+ 			node->name);
+@@ -194,7 +199,11 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (ctx->dev_id == CAM_ISP)
++		CAM_MYRON_AV(isp_hw_enter, 0);
+ 	rc = cam_context_handle_acquire_hw(ctx, acquire);
++	if (ctx->dev_id == CAM_ISP)
++		CAM_MYRON_AV(isp_hw, rc);
+ 	if (rc) {
+ 		CAM_ERR(CAM_CORE, "Acquire device failed for node %s",
+ 			node->name);
+@@ -242,7 +251,11 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (ctx->dev_id == CAM_ISP)
++		CAM_MYRON_AV(isp_hw_enter, 0);
+ 	rc = cam_context_handle_acquire_hw(ctx, acquire);
++	if (ctx->dev_id == CAM_ISP)
++		CAM_MYRON_AV(isp_hw, rc);
+ 	if (rc) {
+ 		CAM_ERR(CAM_CORE, "Acquire device failed for node %s",
+ 			node->name);
+@@ -290,7 +303,11 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (ctx->dev_id == CAM_ICP)
++		CAM_MYRON_AV(icp_start_enter, 0);
+ 	rc = cam_context_handle_start_dev(ctx, start);
++	if (ctx->dev_id == CAM_ICP)
++		CAM_MYRON_AV(icp_start, rc);
+ 	if (rc)
+ 		CAM_ERR(CAM_CORE, "Start failure for node %s", node->name);
+ 
+@@ -372,7 +389,15 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (ctx->dev_id == CAM_ISP)
++		CAM_MYRON_AV(isp_config_enter, 0);
++	if (ctx->dev_id == CAM_ICP)
++		CAM_MYRON_AV(icp_config_enter, 0);
+ 	rc = cam_context_handle_config_dev(ctx, config);
++	if (ctx->dev_id == CAM_ISP)
++		CAM_MYRON_AV(isp_config, rc);
++	if (ctx->dev_id == CAM_ICP)
++		CAM_MYRON_AV(icp_config, rc);
+ 	if (rc) {
+ 		if (ctx->state == CAM_CTX_FLUSHED)
+ 			CAM_INFO(CAM_CORE,
+--- a/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_req_mgr_dev.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_req_mgr_dev.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/module.h>
++#include "cam_myron_av.h"
+ #include <linux/slab.h>
+ #include <linux/platform_device.h>
+ #include <linux/highmem.h>
+@@ -142,6 +143,8 @@
+ 		up_write(&rwsem_lock);
+ }
+ 
++unsigned long cam_myron_av_seen[2];
++
+ static int cam_req_mgr_open(struct file *filep)
+ {
+ 	int rc;
+@@ -166,6 +169,9 @@
+ 
+ 	g_dev.open_cnt++;
+ 	rc = cam_mem_mgr_init();
++	WRITE_ONCE(cam_myron_av_seen[0], 0UL);
++	WRITE_ONCE(cam_myron_av_seen[1], 0UL);
++	CAM_MYRON_AV(crm_open, rc);
+ 	if (rc) {
+ 		g_dev.open_cnt--;
+ 		CAM_ERR(CAM_CRM, "mem mgr init failed");
+@@ -479,7 +485,9 @@
+ 			return -EFAULT;
+ 		}
+ 		ver_info.version = VERSION_1;
++		CAM_MYRON_AV(link_enter, 0);
+ 		rc = cam_req_mgr_link(&ver_info);
++		CAM_MYRON_AV(link, rc);
+ 		if (!rc)
+ 			if (copy_to_user(
+ 				u64_to_user_ptr(k_ioctl->handle),
+@@ -502,7 +510,9 @@
+ 		}
+ 
+ 		ver_info.version = VERSION_2;
++		CAM_MYRON_AV(link_enter, 0);
+ 		rc = cam_req_mgr_link_v2(&ver_info);
++		CAM_MYRON_AV(link, rc);
+ 		if (!rc)
+ 			if (copy_to_user(
+ 				u64_to_user_ptr(k_ioctl->handle),
+@@ -541,6 +551,7 @@
+ 		}
+ 
+ 		rc = cam_req_mgr_schedule_request(&sched_req);
++		CAM_MYRON_AV(schedule, rc);
+ 		}
+ 		break;
+ 
+@@ -557,6 +568,7 @@
+ 		}
+ 
+ 		rc = cam_req_mgr_schedule_request_v2(&sched_req);
++		CAM_MYRON_AV(schedule, rc);
+ 		}
+ 		break;
+ 
+@@ -606,6 +618,7 @@
+ 		}
+ 
+ 		rc = cam_req_mgr_schedule_request_v3(sched_req);
++		CAM_MYRON_AV(schedule, rc);
+ 		CAM_MEM_FREE(sched_req);
+ 		}
+ 		break;
+--- a/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_req_mgr_core.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_req_mgr/cam_req_mgr_core.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/module.h>
++#include "cam_myron_av.h"
+ #include <linux/of_platform.h>
+ #include <linux/slab.h>
+ #include <linux/mutex.h>
+@@ -1383,6 +1384,7 @@
+ 		apply_req.trigger_point = trigger;
+ 		if ((dev->ops) && (dev->ops->apply_req)) {
+ 			rc = dev->ops->apply_req(&apply_req);
++			CAM_MYRON_AV(apply, rc);
+ 			if (rc) {
+ 				*failed_dev = dev;
+ 				__cam_req_mgr_notify_frame_skip(link,
+@@ -1533,6 +1535,7 @@
+ 				frame_duration_changing);
+ 			if (dev->ops && dev->ops->apply_req) {
+ 				rc = dev->ops->apply_req(&apply_req);
++				CAM_MYRON_AV(apply, rc);
+ 				if (rc < 0) {
+ 					*failed_dev = dev;
+ 					break;
+--- a/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_sensor/cam_sensor_core.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_sensor_module/cam_sensor/cam_sensor_core.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/module.h>
++#include "cam_myron_av.h"
+ #include <cam_sensor_cmn_header.h>
+ #include "cam_sensor_core.h"
+ #include "cam_sensor_dev.h"
+@@ -1718,6 +1719,8 @@
+ 	}
+ 	case CAM_START_DEV: {
+ 		struct cam_req_mgr_timer_notify timer;
++
++		CAM_MYRON_AV(sensor_start_enter, 0);
+ 		if ((s_ctrl->sensor_state == CAM_SENSOR_INIT) ||
+ 			(s_ctrl->sensor_state == CAM_SENSOR_START) ||
+ 			s_ctrl->sensor_state == CAM_SENSOR_STANDBY) {
+@@ -1733,6 +1736,7 @@
+ 			(s_ctrl->i2c_data.streamon_settings.request_id == 0)) {
+ 			rc = cam_sensor_apply_settings(s_ctrl, 0,
+ 				CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMON);
++			CAM_MYRON_AV(stream_on, rc);
+ 			if (rc < 0) {
+ 				CAM_ERR(CAM_SENSOR,
+ 					"cannot apply streamon settings for %s",
+@@ -1846,8 +1850,10 @@
+ 					goto release_mutex;
+ 			}
+ 
++			CAM_MYRON_AV(sensor_config_enter, 0);
+ 			rc = cam_sensor_apply_settings(s_ctrl, 0,
+ 				CAM_SENSOR_PACKET_OPCODE_SENSOR_CONFIG);
++			CAM_MYRON_AV(sensor_config, rc);
+ 
+ 			s_ctrl->i2c_data.config_settings.request_id = -1;
+ 
+@@ -1940,6 +1946,8 @@
+ 	}
+ 
+ release_mutex:
++	if (cmd->op_code == CAM_START_DEV)
++		CAM_MYRON_AV(sensor_start, rc);
+ 	cam_sensor_util_release_read_buf(&(s_ctrl->read_buf_list));
+ 	mutex_unlock(&(s_ctrl->cam_sensor_mutex));
+ 	return rc;
+@@ -2684,6 +2692,7 @@
+ 			(s_ctrl->i2c_data.streamon_settings.request_id == 0)) {
+ 			rc = cam_sensor_apply_settings(s_ctrl, 0,
+ 				CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMON);
++			CAM_MYRON_AV(stream_on, rc);
+ 			if (rc < 0) {
+ 				CAM_ERR(CAM_SENSOR,
+ 					"cannot apply streamon settings for %s",
+--- a/qcom/opensource/camera-kernel/drivers/cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/slab.h>
++#include "cam_myron_av.h"
+ #include <linux/string.h>
+ #include <linux/uaccess.h>
+ #include <linux/debugfs.h>
+@@ -18551,6 +18552,7 @@
+ 	switch (evt_id) {
+ 	case CAM_ISP_HW_EVENT_SOF:
+ 		rc = cam_ife_hw_mgr_handle_hw_sof(ctx, event_info);
++		CAM_MYRON_AV(ife_sof, rc);
+ 		break;
+ 
+ 	case CAM_ISP_HW_EVENT_REG_UPDATE:
+@@ -18571,6 +18573,7 @@
+ 
+ 	case CAM_ISP_HW_EVENT_ERROR:
+ 		rc = cam_ife_hw_mgr_handle_hw_err(ctx, event_info);
++		CAM_MYRON_AV(ife_fault, rc);
+ 		break;
+ 
+ 	default:
+@@ -18608,10 +18611,12 @@
+ 
+ 	case CAM_ISP_HW_EVENT_ERROR:
+ 		rc = cam_ife_hw_mgr_handle_csid_error(ctx, event_info);
++		CAM_MYRON_AV(csid_fault, rc);
+ 		break;
+ 
+ 	case CAM_ISP_HW_EVENT_SOF:
+ 		rc = cam_ife_hw_mgr_handle_csid_camif_sof(ctx, event_info);
++		CAM_MYRON_AV(csid_sof, rc);
+ 		break;
+ 
+ 	case CAM_ISP_HW_EVENT_EPOCH:
+--- a/qcom/opensource/camera-kernel/drivers/cam_isp/cam_isp_context.c
++++ b/qcom/opensource/camera-kernel/drivers/cam_isp/cam_isp_context.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/debugfs.h>
++#include "cam_myron_av.h"
+ #include <linux/videodev2.h>
+ #include <linux/slab.h>
+ #include <linux/uaccess.h>
+@@ -2342,6 +2343,7 @@
+ 				rc = cam_sync_signal(req_isp->fence_map_out[j].sync_id,
+ 					CAM_SYNC_STATE_SIGNALED_SUCCESS,
+ 					CAM_SYNC_COMMON_EVENT_SUCCESS);
++				CAM_MYRON_AV(fence, rc);
+ 				if (rc)
+ 					CAM_DBG(CAM_ISP,
+ 						"Sync failed with rc = %d, ctx %u link: 0x%x",
+@@ -2480,6 +2482,8 @@
+ 
+ 			rc = cam_sync_signal(req_isp->fence_map_out[j].sync_id,
+ 				status, event_cause);
++			if (status == CAM_SYNC_STATE_SIGNALED_SUCCESS)
++				CAM_MYRON_AV(fence, rc);
+ 			if (rc) {
+ 				CAM_ERR(CAM_ISP,
+ 					"ctx[%u] link[0x%x] : Sync signal for Req %llu, sync_id %d status=%d failed with rc = %d",
+@@ -2938,6 +2942,7 @@
+ 			rc = cam_sync_signal(req_isp->fence_map_out[j].sync_id,
+ 				CAM_SYNC_STATE_SIGNALED_SUCCESS,
+ 				CAM_SYNC_COMMON_EVENT_SUCCESS);
++			CAM_MYRON_AV(fence, rc);
+ 			if (rc) {
+ 				CAM_ERR(CAM_ISP,
+ 					"Sync=%u for req=%llu failed with rc=%d ctx:%u link[0x%x]",
+@@ -3253,6 +3258,7 @@
+ 				rc = cam_sync_signal(curr_active_isp_req->fence_map_out[j].sync_id,
+ 					CAM_SYNC_STATE_SIGNALED_SUCCESS,
+ 					CAM_SYNC_COMMON_EVENT_SUCCESS);
++				CAM_MYRON_AV(fence, rc);
+ 				if (rc)
+ 					CAM_ERR(CAM_ISP,
+ 						"Sync: %d for req: %llu failed with rc: %d, ctx: %u link: 0x%x",
+@@ -3446,6 +3452,8 @@
+ 		rc = __cam_isp_ctx_handle_buf_done(
+ 			ctx_isp, done, bubble_state);
+ 
++	if (!done->is_early_done)
++		CAM_MYRON_AV(done, rc);
+ 	return rc;
+ }
+ 
+@@ -8135,8 +8143,10 @@
+ 
+ 	INIT_LIST_HEAD(cfg.buf_tracker);
+ 
++	CAM_MYRON_AV(ife_prepare_enter, 0);
+ 	rc = ctx->hw_mgr_intf->hw_prepare_update(
+ 		ctx->hw_mgr_intf->hw_mgr_priv, &cfg);
++	CAM_MYRON_AV(ife_prepare, rc);
+ 	if (rc != 0) {
+ 		CAM_ERR(CAM_ISP, "Prepare config packet failed in HW layer, ctx: %u, link: 0x%x",
+ 			ctx->ctx_id, ctx->link_hdl);
+@@ -8606,8 +8616,10 @@
+ 	}
+ 
+ 	/* call HW manager to reserve the resource */
++	CAM_MYRON_AV(ife_acquire_enter, 0);
+ 	rc = ctx->hw_mgr_intf->hw_acquire(ctx->hw_mgr_intf->hw_mgr_priv,
+ 		&param);
++	CAM_MYRON_AV(ife_acquire, rc);
+ 	if (rc != 0) {
+ 		CAM_ERR(CAM_ISP, "Acquire device failed, ctx_idx: %u, link: 0x%x",
+ 			ctx->ctx_id, ctx->link_hdl);
+@@ -8797,8 +8809,10 @@
+ 	}
+ 
+ 	/* call HW manager to reserve the resource */
++	CAM_MYRON_AV(ife_acquire_enter, 0);
+ 	rc = ctx->hw_mgr_intf->hw_acquire(ctx->hw_mgr_intf->hw_mgr_priv,
+ 		&param);
++	CAM_MYRON_AV(ife_acquire, rc);
+ 	if (rc != 0) {
+ 		CAM_ERR(CAM_ISP, "Acquire device failed, ctx_idx: %u, link: 0x%x",
+ 			ctx->ctx_id, ctx->link_hdl);
+@@ -9043,8 +9057,10 @@
+ 	param.ctx_id = ctx->ctx_id;
+ 
+ 	/* call HW manager to reserve the resource */
++	CAM_MYRON_AV(ife_acquire_enter, 0);
+ 	rc = ctx->hw_mgr_intf->hw_acquire(ctx->hw_mgr_intf->hw_mgr_priv,
+ 		&param);
++	CAM_MYRON_AV(ife_acquire, rc);
+ 	if (rc != 0) {
+ 		CAM_ERR(CAM_ISP, "Acquire device failed, ctx_id %u link: 0x%x",
+ 			ctx->ctx_id, ctx->link_hdl);
+@@ -9694,8 +9710,10 @@
+ 	 */
+ 	ctx->state = CAM_CTX_ACTIVATED;
+ 	trace_cam_context_state("ISP", ctx);
++	CAM_MYRON_AV(isp_start_enter, 0);
+ 	rc = ctx->hw_mgr_intf->hw_start(ctx->hw_mgr_intf->hw_mgr_priv,
+ 		&start_isp);
++	CAM_MYRON_AV(isp_start, rc);
+ 	if (rc) {
+ 		/* HW failure. user need to clean up the resource */
+ 		CAM_ERR(CAM_ISP, "Start HW failed, ctx %u link: 0x%x", ctx->ctx_id, ctx->link_hdl);
+@@ -10123,8 +10141,10 @@
+ 	ctx_isp->substate_activated = ctx_isp->rdi_only_context ?
+ 		CAM_ISP_CTX_ACTIVATED_APPLIED : CAM_ISP_CTX_ACTIVATED_SOF;
+ 
++	CAM_MYRON_AV(isp_start_enter, 0);
+ 	rc = ctx->hw_mgr_intf->hw_start(ctx->hw_mgr_intf->hw_mgr_priv,
+ 		&start_isp);
++	CAM_MYRON_AV(isp_start, rc);
+ 	if (rc) {
+ 		CAM_ERR(CAM_ISP, "Start HW failed, ctx: %u link: 0x%x", ctx->ctx_id, ctx->link_hdl);
+ 		ctx->state = CAM_CTX_READY;

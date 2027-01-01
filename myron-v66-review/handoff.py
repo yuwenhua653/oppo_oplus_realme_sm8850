@@ -27,6 +27,10 @@ if profile == 'wired':
     assert symbol.encode() in (graph/'camcc_canoe.ko').read_bytes()
     assert b'Myron FF summary mode=' in hap.read_bytes()
     assert b'av stage=vote rc=' in (graph/'msm_eva.ko').read_bytes()
+    assert b'run_us=%u end=%u gain=%u gain_rc=%d burst=%u fast_recheck=%u' in hap.read_bytes()
+    camera = (graph/'camera.ko').read_bytes()
+    for stage in 'crm_open schedule apply isp_start stream_on sensor_start csid_sof ife_sof done fence csid_fault ife_fault link_enter link isp_hw_enter isp_hw ife_acquire_enter ife_acquire isp_config_enter isp_config ife_prepare_enter ife_prepare icp_acquire_enter icp_acquire icp_start_enter icp_start icp_config_enter icp_config sensor_config_enter sensor_config isp_start_enter sensor_start_enter'.split():
+        assert ('myron_camera: av stage=' + stage + ' rc=').encode() in camera, stage
     assert b'Myron FF ready' in hap.read_bytes()
     assert b'Myron FF PLAY_EN written' in hap.read_bytes()
     assert b'Myron FF profile ol_us=' in hap.read_bytes()
@@ -66,7 +70,8 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
-    'revision': 'r8',
+    'revision': 'r9',
+    'camera_path_patch_sha256': hashlib.sha256((B/'myron-v66-review/r9-camera-path.patch').read_bytes()).hexdigest(),
     'eva_route_patch_sha256': hashlib.sha256((B/'myron-v66-review/r8-eva-route.patch').read_bytes()).hexdigest(),
     'eva_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-native-system-eva.patch').read_bytes()).hexdigest(),
     'eva_stage_patch_sha256': hashlib.sha256((B/'myron-v66-review/r7-eva-stage.patch').read_bytes()).hexdigest(),
@@ -75,7 +80,7 @@ manifest = {
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
-    'next_gate': ('Verify the six matched images against December 21 ROM and retain r7. Hardware validation pending.'
+    'next_gate': ('Verify the six matched images against December 21 ROM and retain r8. Hardware validation pending.'
                   if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

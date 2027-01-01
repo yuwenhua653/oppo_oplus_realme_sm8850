@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 signed driver build
-run-name: Myron v66 r8 / Canoe EVA clock corners and HAP530 feedback
+run-name: Myron v66 r9 / camera frame path and composed feedback timing
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: 3fa80990102b4e7e8eecfd51ed874599ee6408a1
+          ref: 6b31684697fe7b27e49826afe7095ce7a122139c
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -72,10 +72,11 @@ jobs:
           git -C modules apply ../myron-v66-review/r5-camera.patch
           git -C modules apply --check ../myron-v66-review/r6-camera.patch
           git -C modules apply ../myron-v66-review/r6-camera.patch
-          for patch in r7-native-system-eva r7-eva-stage r8-eva-route; do
+          for patch in r7-native-system-eva r7-eva-stage r8-eva-route r9-camera-path; do
             git -C modules apply --check "../myron-v66-review/$patch.patch"
             git -C modules apply "../myron-v66-review/$patch.patch"
           done
+          python3 myron-v66-review/test_r9_camera.py modules
           python3 myron-v66-review/test_r7_eva.py
           python3 myron-v66-review/test_r5_camera.py modules
           python3 myron-v66-review/test_r6_camera.py modules kernel
@@ -276,7 +277,7 @@ jobs:
       - name: Upload signed open source build only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: myron-v66-r8-${{ matrix.profile }}-build-${{ github.run_id }}
+          name: myron-v66-r9-${{ matrix.profile }}-build-${{ github.run_id }}
           path: dist/myron-v66-${{ matrix.profile }}-build.tar.zst
           if-no-files-found: error
           retention-days: 14
