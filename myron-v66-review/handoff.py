@@ -68,6 +68,9 @@ assert 'CONFIG_QCOM_MYRON_FASTRPC=m' in config
 assert order.index('qcom_q6v5_pas') < order.index('frpc_adsprpc') < order.index('camera')
 assert b'cdsp diagnostic hold active' not in (graph/'qcom_q6v5_pas.ko').read_bytes()
 assert b'dma_heap_is_system_buffer' in (graph/'frpc_adsprpc.ko').read_bytes()
+host = (B/'logs/host-regressions.txt').read_text().splitlines()
+assert 'PASS Canoe TFE CRM PLLs 3..5, cold, active, preloaded and regmap errors' in host
+assert 'PASS CRM last-poll completion, timeouts, free-channel failure and retry' in host
 manifest = {
     'build': 66,
     'build_profile': profile,
@@ -77,7 +80,7 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
-    'revision': 'r10',
+    'revision': 'r11',
     'fastrpc_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-fastrpc.patch').read_bytes()).hexdigest(),
     'camera_ioctl_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-ioctl-path.patch').read_bytes()).hexdigest(),
     'icp_error_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-icp-errno.patch').read_bytes()).hexdigest(),
@@ -90,7 +93,7 @@ manifest = {
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
-    'next_gate': ('Verify the six matched images against December 21 ROM and retain r9. Hardware validation pending.'
+    'next_gate': ('Verify the six matched images against December 21 ROM and retain r10. Hardware validation pending.'
                   if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

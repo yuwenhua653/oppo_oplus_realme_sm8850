@@ -1,5 +1,5 @@
 name: Myron 6.18 v66 signed driver build
-run-name: Myron v66 r10 / deferred camera CDSP, FastRPC and stream setup
+run-name: Myron v66 r11 / Canoe IFE CESTA clock handoff
 on:
   push:
     branches: [codex/myron-v52-standby]
@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8850
-          ref: cc578ef9e493f07d0e159fd94590606d23cdb8a9
+          ref: 8b0673f29d038e232ee808c98d9bfdc74ba9fbf6
           path: kernel
           persist-credentials: false
       - name: Checkout matching camera and hardware modules
@@ -286,7 +286,7 @@ jobs:
       - name: Upload signed open source build only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: myron-v66-r10-${{ matrix.profile }}-build-${{ github.run_id }}
+          name: myron-v66-r11-${{ matrix.profile }}-build-${{ github.run_id }}
           path: dist/myron-v66-${{ matrix.profile }}-build.tar.zst
           if-no-files-found: error
           retention-days: 14
