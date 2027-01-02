@@ -1,0 +1,67 @@
+--- a/myron-v66/stage.py
++++ b/myron-v66/stage.py
+@@ -30,6 +30,7 @@
+ if profile == 'wired':
+     # Probe before the SoundWire consumer, with mi_fp retaining its early slot.
+     names.insert(2, 'qcom_hv_haptics')
++    names.append('msm_video')
+ built = {}
+ for root in (K, E):
+     for obj in root.rglob('*.ko'):
+@@ -92,6 +93,8 @@
+ print('Fingerprint index (1-based):', order.index('mi_fp') + 1)
+ if profile == 'wired':
+     assert ('qcom_hv_haptics', 'qcom_common') in edges
++    assert ('msm_video', 'msm_mmrm') in edges
++    assert order.index('msm_mmrm') < order.index('msm_video')
+     assert order.index('mi_fp') < order.index('qcom_hv_haptics') < order.index('swr_haptics_dlkm')
+ assert set(order) == set(names) and len(order) == len(names)
+ assert order.index('qcom_aoss') < order.index('qcom_stats')
+--- a/myron-v66/test-stage.py
++++ b/myron-v66/test-stage.py
+@@ -26,12 +26,13 @@
+     extra = 'mca_ibat_ocp_monitor'
+     names += ['mca_wireless_revchg', 'mca_basic_wireless', 'mca_quick_wireless']
+     names.append('qcom_hv_haptics')
+-    count = 152
++    names.append('msm_video')
++    count = 153
+ required = ['smmu_proxy_dlkm','synx_driver','frpc_adsprpc','msm_mmrm']
+ 
+ cases = [None,'msm_eva','smmu_proxy_dlkm','nxp_nci','qcom_stats','qcom_aoss','mi_fp',extra]
+ if os.environ['MYRON_PROFILE']=='wired':
+-    cases += ['qcom_hv_haptics','missing_ssr','mca_wireless_revchg','cycle','unapproved','forbidden']
++    cases += ['msm_video', 'missing_video_mmrm', 'qcom_hv_haptics','missing_ssr','mca_wireless_revchg','cycle','unapproved','forbidden']
+ for missing in cases:
+     with tempfile.TemporaryDirectory() as tmp:
+         base = Path(tmp)
+@@ -56,6 +57,8 @@
+                 if missing=='cycle': return 'mca_business_charger_comp'
+                 if missing=='unapproved': return 'some_unrelated_driver'
+                 return 'mca_platform_wireless_class'
++            if field == 'depends' and name=='msm_video':
++                return '' if missing=='missing_video_mmrm' else 'msm-mmrm'
+             if field == 'depends' and name=='qcom_hv_haptics':
+                 return '' if missing == 'missing_ssr' else 'qcom_common'
+             if field == 'depends' and name=='mi_fp': return 'qti_pmic_glink'
+--- a/myron-v66/check-config.py
++++ b/myron-v66/check-config.py
+@@ -4,7 +4,7 @@
+ def enabled(path):
+     return dict(line.split('=', 1) for line in Path(path).read_text().splitlines() if line.startswith('CONFIG_'))
+ a, b = map(enabled, sys.argv[1:])
+-expected = dict(a, CONFIG_QCOM_STATS='m', CONFIG_QCOM_CPUCP_V2='y', CONFIG_REGULATOR_QTI_OCP_NOTIFIER='y', CONFIG_SM_EVACC_CANOE='y',
++expected = dict(a, CONFIG_QCOM_STATS='m', CONFIG_QCOM_CPUCP_V2='y', CONFIG_REGULATOR_QTI_OCP_NOTIFIER='y', CONFIG_SM_EVACC_CANOE='y', CONFIG_SM_VIDEOCC_CANOE='y',
+                 CONFIG_I2C_QCOM_GENI='y', CONFIG_I2C_MYRON_QUP4_NFC='y')
+ # Use the deferred CDSP profile for the camera build only.
+ expected.pop('CONFIG_QCOM_MYRON_CDSP_DIAGNOSTIC_HOLD', None)
+--- a/myron-v66/build-external.sh
++++ b/myron-v66/build-external.sh
+@@ -30,6 +30,7 @@
+ external display-drivers "$out/mm-drivers/hfi_core/Module.symvers" msm_drm.ko
+ external graphics-kernel "" msm_kgsl.ko
+ external dsp-kernel "" frpc-adsprpc.ko
++external video-driver "$out/mmrm-driver/Module.symvers $out/securemsm-kernel/Module.symvers" modules
+ external eva-kernel "$out/synx-kernel/Module.symvers $out/dsp-kernel/Module.symvers $out/mmrm-driver/Module.symvers $out/securemsm-kernel/Module.symvers" modules
+ external datarmnet-ext/mem "" modules
+ external dataipa "$out/datarmnet-ext/mem/Module.symvers" gsim.ko ipam.ko

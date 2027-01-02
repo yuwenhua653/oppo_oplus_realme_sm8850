@@ -7,7 +7,7 @@ sys.path.insert(0, str(B/'kernel/tools/testing/myron-android/tests'))
 from test_vm import value, check_signed_module_crcs
 (dest/'modules').mkdir(parents=True)
 order = (graph/'modules.load').read_text().split()
-assert len(order) == (106 if profile == "fp" else 153) and {'msm_drm', 'msm_eva', 'gpi', 'nxp_nci', 'mhi', 'cnss2', 'mi_fp', 'qcom_stats'} <= set(order)
+assert len(order) == (106 if profile == "fp" else 154) and {'msm_drm', 'msm_eva', 'gpi', 'nxp_nci', 'mhi', 'cnss2', 'mi_fp', 'qcom_stats'} <= set(order)
 assert ('myron_mca_readonly' in order) == ('myron_bq27z561' in order) == (profile == 'fp')
 assert ('mca_strategy_quickchg' in order) == ('sc8581' in order) == (profile == 'wired')
 if profile == 'wired':
@@ -25,6 +25,14 @@ if profile == 'wired':
     symbol = 'qcom_canoe_eva_clk_get_voltage'
     assert any(line.split()[1:4] == [symbol, 'vmlinux', 'EXPORT_SYMBOL_GPL'] for line in (K/'Module.symvers').read_text().splitlines())
     assert symbol.encode() in (graph/'camcc_canoe.ko').read_bytes()
+    assert 'CONFIG_SM_VIDEOCC_CANOE=y' in (K/'.config').read_text().splitlines()
+    video_symbol = 'qcom_canoe_video_clk_get_voltage'
+    assert any(line.split()[1:4] == [video_symbol, 'vmlinux', 'EXPORT_SYMBOL_GPL'] for line in (K/'Module.symvers').read_text().splitlines())
+    assert video_symbol.encode() in (graph/'camcc_canoe.ko').read_bytes()
+    assert order.index('msm_mmrm') < order.index('msm_video')
+    vidc = graph/'msm_video.ko'
+    assert 'qcom,canoe-vidc' in value(vidc, 'alias')
+    assert all(dev in vidc.read_bytes() for dev in (b'msm_vidc_decoder', b'msm_vidc_encoder'))
     assert b'Myron FF summary mode=' in hap.read_bytes()
     assert b'av stage=vote rc=' in (graph/'msm_eva.ko').read_bytes()
     assert b'run_us=%u end=%u gain=%u gain_rc=%d burst=%u fast_recheck=%u' in hap.read_bytes()
@@ -58,9 +66,10 @@ assert profile == 'wired'
 for soc in ('canoe', 'canoep'):
     name = f'qemu-{soc}-check.txt'
     results = (B/'logs'/name).read_text().splitlines()
+    assert 'PASS signed VIDC and VIDEOCC platform registration' in results
     assert 'PASS mi_fp PL061 probe, 3 devices, vendor ABI, netlink, HAL and IPC reopen ' + soc in results
-    assert 'PASS QEMU virt: signed module insertion for 153 modules, unsigned negative control, QRTR and Android shared memory' in results
-    (dest/'validation'/name).write_text('PASS mi_fp PL061\nPASS 153 modules\n')
+    assert 'PASS QEMU virt: signed module insertion for 154 modules, unsigned negative control, QRTR and Android shared memory' in results
+    (dest/'validation'/name).write_text('PASS mi_fp PL061\nPASS 154 modules\n')
 config = (K/'.config').read_text().splitlines()
 assert '# CONFIG_QCOM_MYRON_CDSP_DIAGNOSTIC_HOLD is not set' in config
 assert 'CONFIG_QCOM_MYRON_PAS_CDSP=y' in config
@@ -80,7 +89,8 @@ manifest = {
     'required_bootargs': {'cpufreq.default_governor': 'schedutil'},
     'kernel_commit': subprocess.check_output(['git', '-C', 'kernel', 'rev-parse', 'HEAD'], text=True).strip(),
     'modules_commit': subprocess.check_output(['git', '-C', 'modules', 'rev-parse', 'HEAD'], text=True).strip(),
-    'revision': 'r11',
+    'revision': 'r12',
+    'video_patch_sha256': hashlib.sha256((B/'myron-v66-review/r12-video.patch').read_bytes()).hexdigest(),
     'fastrpc_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-fastrpc.patch').read_bytes()).hexdigest(),
     'camera_ioctl_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-ioctl-path.patch').read_bytes()).hexdigest(),
     'icp_error_patch_sha256': hashlib.sha256((B/'myron-v66-review/r10-icp-errno.patch').read_bytes()).hexdigest(),
@@ -93,7 +103,7 @@ manifest = {
     'module_count': len(order),
     'profile': 'Myron 4.0.6 / mi_fp / ' + ('read-only Power Supply' if profile == 'fp' else 'native wired assembly inputs'),
     'flashable': False,
-    'next_gate': ('Verify the six matched images against December 21 ROM and retain r10. Hardware validation pending.'
+    'next_gate': ('Verify the six matched images against December 21 ROM and retain r11. Hardware validation pending.'
                   if profile == 'fp' else 'Requires matched wired overlay, verified power protections and signed complete image set. Not an installer.'),
 }
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

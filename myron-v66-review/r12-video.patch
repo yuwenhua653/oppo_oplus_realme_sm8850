@@ -1,0 +1,561 @@
+diff --git a/qcom/opensource/video-driver/Kbuild.canoe b/qcom/opensource/video-driver/Kbuild.canoe
+--- a/qcom/opensource/video-driver/Kbuild.canoe
++++ b/qcom/opensource/video-driver/Kbuild.canoe
+@@ -3,9 +3,12 @@
+ # Build directly from source paths; no generated headers/symlinks in the source tree.
+ # MMRM is built first as a separate external module. Import its exported symbols
+ # from the output tree for modpost, including builds with a relative M= path.
+-KBUILD_EXTRA_SYMBOLS += $(abspath $(obj)/../mmrm-driver/Module.symvers)
+-ccflags-y += -I$(src)/driver/vidc/inc -I$(src)/driver/platform/common/inc -I$(src)/driver/variant/common/inc -I$(src)/include/uapi/vidc -I$(src)/include/uapi/vidc/media -I$(src)/driver/platform/canoe/inc -I$(src)/driver/platform/alor/inc -I$(src)/driver/platform/ravelin/inc -I$(src)/driver/platform/bourtzi/inc -I$(src)/driver/platform/chora/inc -I$(src)/driver/variant/iris4/inc -I$(src)/driver/variant/iris2/inc -I$(src)/driver/variant/ar50lt/inc
+-ccflags-y += -DCONFIG_MSM_MMRM=1 -DCONFIG_MSM_VIDC_LLCC=1 -DCONFIG_MSM_VIDC_ANDROID=1 -DCONFIG_MSM_VIDC_MINIDUMP=1 -DCONFIG_MSM_VIDC_RAVELIN=1 -DCONFIG_MSM_VIDC_BOURTZI=1 -DCONFIG_MSM_VIDC_CANOE=1 -DCONFIG_MSM_VIDC_CHORA=1
++KBUILD_EXTRA_SYMBOLS += $(abspath $(obj)/../mmrm-driver/Module.symvers)
++KBUILD_EXTRA_SYMBOLS += $(abspath $(obj)/../securemsm-kernel/Module.symvers)
++ccflags-y += -I$(src)/driver/vidc/inc -I$(src)/driver/platform/common/inc -I$(src)/driver/variant/common/inc -I$(src)/include/uapi/vidc -I$(src)/include/uapi/vidc/media -I$(src)/driver/platform/canoe/inc -I$(src)/driver/variant/iris4/inc
++ccflags-y += -DCONFIG_MSM_MMRM=1 -DCONFIG_MSM_VIDC_LLCC=1 -DCONFIG_MSM_VIDC_ANDROID=1 -DCONFIG_MSM_VIDC_MINIDUMP=1 -DCONFIG_MSM_VIDC_CANOE=1
++# Keep prototype diagnostics visible for the imported Qualcomm sources.
++ccflags-y += -Wno-error=missing-prototypes
+ obj-m += msm_video.o
+ msm_video-y := driver/vidc/src/msm_vidc_v4l2.o \
+ 	driver/vidc/src/msm_vidc_vb2.o \
+@@ -33,19 +36,9 @@
+ 	driver/platform/common/src/msm_vidc_platform_ext.o \
+ 	driver/variant/common/src/msm_vidc_variant.o \
+ 	driver/vidc/src/msm_vidc_md.o \
+-	driver/variant/ar50lt/src/msm_vidc_buffer_ar50lt.o \
+-	driver/variant/ar50lt/src/msm_vidc_power_ar50lt.o \
+-	driver/variant/ar50lt/src/msm_vidc_ar50lt.o \
+-	driver/platform/ravelin/src/msm_vidc_ravelin.o \
+-	driver/platform/bourtzi/src/msm_vidc_bourtzi.o \
+ 	driver/variant/iris4/src/msm_vidc_buffer_iris4.o \
+ 	driver/variant/iris4/src/msm_vidc_bus_iris4.o \
+ 	driver/variant/iris4/src/msm_vidc_clock_iris4.o \
+ 	driver/variant/iris4/src/msm_vidc_power_iris4.o \
+ 	driver/variant/iris4/src/msm_vidc_iris4.o \
+-	driver/platform/canoe/src/msm_vidc_canoe.o \
+-	driver/platform/alor/src/msm_vidc_alor.o \
+-	driver/variant/iris2/src/msm_vidc_buffer_iris2.o \
+-	driver/variant/iris2/src/msm_vidc_power_iris2.o \
+-	driver/variant/iris2/src/msm_vidc_iris2.o \
+-	driver/platform/chora/src/msm_vidc_chora.o
++	driver/platform/canoe/src/msm_vidc_canoe.o
+diff --git a/qcom/opensource/video-driver/driver/platform/common/src/msm_vidc_platform.c b/qcom/opensource/video-driver/driver/platform/common/src/msm_vidc_platform.c
+--- a/qcom/opensource/video-driver/driver/platform/common/src/msm_vidc_platform.c
++++ b/qcom/opensource/video-driver/driver/platform/common/src/msm_vidc_platform.c
+@@ -57,7 +57,6 @@
+ #endif
+ #if defined(CONFIG_MSM_VIDC_CANOE)
+ #include "msm_vidc_canoe.h"
+-#include "msm_vidc_alor.h"
+ #include "msm_vidc_iris4.h"
+ #endif
+ #if defined(CONFIG_MSM_VIDC_SERAPH)
+@@ -173,7 +172,7 @@
+ 	.vidioc_dqbuf                   = msm_v4l2_dqbuf,
+ 	.vidioc_streamon                = msm_v4l2_streamon,
+ 	.vidioc_streamoff               = msm_v4l2_streamoff,
+-	.vidioc_queryctrl               = msm_v4l2_queryctrl,
++	/* VIDIOC_QUERYCTRL uses inst->fh.ctrl_handler in 6.18. */
+ 	.vidioc_querymenu               = msm_v4l2_querymenu,
+ 	.vidioc_subscribe_event         = msm_v4l2_subscribe_event,
+ 	.vidioc_unsubscribe_event       = msm_v4l2_unsubscribe_event,
+@@ -215,7 +214,7 @@
+ 	.vidioc_dqbuf                   = msm_v4l2_dqbuf,
+ 	.vidioc_streamon                = msm_v4l2_streamon,
+ 	.vidioc_streamoff               = msm_v4l2_streamoff,
+-	.vidioc_queryctrl               = msm_v4l2_queryctrl,
++	/* VIDIOC_QUERYCTRL uses inst->fh.ctrl_handler in 6.18. */
+ 	.vidioc_querymenu               = msm_v4l2_querymenu,
+ 	.vidioc_subscribe_event         = msm_v4l2_subscribe_event,
+ 	.vidioc_unsubscribe_event       = msm_v4l2_unsubscribe_event,
+@@ -426,12 +425,6 @@
+ 		.init_platform              = msm_vidc_init_platform_canoe,
+ 		.init_vpu                   = msm_vidc_init_iris4,
+ 	},
+-	{
+-		.compat                     = "qcom,alor-vidc",
+-		.get_platform_data          = msm_vidc_get_platform_data_alor,
+-		.init_platform              = msm_vidc_init_platform_alor,
+-		.init_vpu                   = msm_vidc_init_iris4,
+-	},
+ #endif
+ #if defined(CONFIG_MSM_VIDC_SERAPH)
+ 	{
+diff --git a/qcom/opensource/video-driver/driver/platform/canoe/src/msm_vidc_canoe.c b/qcom/opensource/video-driver/driver/platform/canoe/src/msm_vidc_canoe.c
+--- a/qcom/opensource/video-driver/driver/platform/canoe/src/msm_vidc_canoe.c
++++ b/qcom/opensource/video-driver/driver/platform/canoe/src/msm_vidc_canoe.c
+@@ -9,7 +9,7 @@
+ 
+ #include <linux/soc/qcom/llcc-qcom.h>
+ #include <soc/qcom/of_common.h>
+-#include <soc/qcom/socinfo.h>
++#include <linux/soc/qcom/socinfo.h>
+ 
+ #include <media/v4l2_vidc_extensions.h>
+ #include <media/videobuf2-core.h>
+@@ -4250,7 +4250,7 @@
+ 	struct msm_platform_inst_capability *platform_cap_data = NULL;
+ 	struct device *dev = &core->pdev->dev;
+ 	int i, rc = 0;
+-	u32 part_count = 0, part_info = 0;
++	u32 part_info = 0;
+ 
+ 	d_vpr_h("%s: initialize canoe data\n", __func__);
+ 	core->platform->data = canoe_data;
+@@ -4262,9 +4262,8 @@
+ 		return rc;
+ 	}
+ 
+-	part_count = socinfo_get_part_count(PART_VIDEO);
+-
+-	rc = socinfo_get_subpart_info(PART_VIDEO, &part_info, part_count);
++	/* As in socinfo_get_subpart_info(), prefer the v0.21+ feature word. */
++	rc = qcom_socinfo_part_word(PART_VIDEO, true, &part_info);
+ 	if (!rc) {
+ 		for (i = 0 ; i < core->platform->data.pd_tbl_size; i++) {
+ 			if (part_info == 0x2) {
+@@ -4299,7 +4298,10 @@
+ 					core->platform->data.pd_tbl[i].hw_enable = 0;
+ 			}
+ 		}
+-	}
++	} else {
++		d_vpr_e("%s: VIDEO feature mask unavailable: %d\n", __func__, rc);
++		return rc;
++	}
+ 
+ 	d_vpr_h("sku platform version 0x%x part_info: %d\n",
+ 			core->platform->data.sku_version, part_info);
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
+@@ -16,7 +16,6 @@
+ #include <linux/soc/qcom/msm_mmrm.h>
+ #endif
+ #include <media/v4l2-mem2mem.h>
+-#include <linux/msm_dma_iommu_mapping.h>
+ 
+ #include "msm_vidc_internal.h"
+ #include "msm_vidc_driver.h"
+@@ -641,9 +640,7 @@
+ 	struct device *parent, void *data)
+ {
+ 	d_vpr_h("%s(): %s\n", __func__, dev_name(dev));
+-
+-	if (is_video_context_bank_device(dev))
+-		msm_dma_unmap_all_for_dev(dev);
++	/* No delayed unmaps on 6.18. Each attachment is unmapped at release. */
+ }
+ 
+ static int msm_vidc_component_master_bind(struct device *dev)
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_driver.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_driver.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_driver.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_driver.c
+@@ -3727,7 +3727,6 @@
+ 
+ 	v4l2_fh_init(&inst->fh, &core->vdev[index].vdev);
+ 	inst->fh.ctrl_handler = &inst->ctrl_handler;
+-	v4l2_fh_add(&inst->fh);
+ 
+ 	return rc;
+ }
+@@ -3742,7 +3741,6 @@
+ 		return 0;
+ 	}
+ 
+-	v4l2_fh_del(&inst->fh);
+ 	inst->fh.ctrl_handler = NULL;
+ 	v4l2_fh_exit(&inst->fh);
+ 
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_v4l2.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_v4l2.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_v4l2.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_v4l2.c
+@@ -66,7 +66,10 @@
+ 		trace_msm_v4l2_vidc_open("END", NULL);
+ 		return -ENOMEM;
+ 	}
+-	filp->private_data = &(inst->fh);
++	/* Publish only fully initialized instances. The file may have gone
++	 * away by the time the last asynchronous instance reference drops.
++	 */
++	v4l2_fh_add(&inst->fh, filp);
+ 	trace_msm_v4l2_vidc_open("END", inst);
+ 	return 0;
+ }
+@@ -84,8 +87,8 @@
+ 
+ 	trace_msm_v4l2_vidc_close("START", inst);
+ 
+-	rc = msm_vidc_close(inst);
+-	filp->private_data = NULL;
++	v4l2_fh_del(&inst->fh, filp);
++	rc = msm_vidc_close(inst);
+ 	trace_msm_v4l2_vidc_close("END", NULL);
+ 	return rc;
+ }
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory_ext.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory_ext.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory_ext.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory_ext.c
+@@ -6,9 +6,7 @@
+ 
+ #include <linux/dma-buf.h>
+ #include <linux/dma-heap.h>
+-#include <linux/qcom-dma-mapping.h>
+-#include <linux/mem-buf.h>
+-#include <soc/qcom/secure_buffer.h>
++#include <linux/firmware/qcom/camera-dmabuf.h>
+ 
+ #include "msm_vidc_core.h"
+ #include "msm_vidc_driver.h"
+@@ -18,10 +16,13 @@
+ #include "msm_vidc_memory.h"
+ #include "resources.h"
+ 
+-static bool is_non_secure_buffer(struct dma_buf *dmabuf)
+-{
+-	return mem_buf_dma_buf_exclusive_owner(dmabuf);
+-}
++static bool vidc_host_region(u32 region)
++{
++	const u32 host = MSM_VIDC_NON_SECURE | MSM_VIDC_NON_SECURE_PIXEL |
++		MSM_VIDC_NON_SECURE_BITSTREAM;
++
++	return region && !(region & ~host);
++}
+ 
+ static struct dma_buf_attachment *msm_vidc_dma_buf_attach_ext(struct msm_vidc_core *core,
+ 	struct dma_buf *dbuf, struct device *dev, bool delayed_unmap)
+@@ -29,56 +30,41 @@
+ 	int rc = 0;
+ 	struct dma_buf_attachment *attach = NULL;
+ 	struct context_bank_info *cb = NULL;
++	enum qcom_camera_region region;
+ 
+ 	if (!dbuf || !dev) {
+ 		d_vpr_e("%s: invalid params\n", __func__);
+-		return NULL;
++		return ERR_PTR(-EINVAL);
+ 	}
+ 
+ 	cb = msm_vidc_get_context_bank_for_device(core, dev);
+ 	if (!cb) {
+ 		d_vpr_e("%s: Failed to get context bank device for %s\n",
+ 			 __func__, dev_name(dev));
+-		return NULL;
++		return ERR_PTR(-ENODEV);
+ 	}
+ 
+-	/* reject non-secure mapping request for a secure buffer(or vice versa) */
+-	if (cb->region & MSM_VIDC_NON_SECURE || cb->region & MSM_VIDC_NON_SECURE_BITSTREAM ||
+-	    cb->region & MSM_VIDC_NON_SECURE_PIXEL) {
+-		if (!is_non_secure_buffer(dbuf)) {
+-			d_vpr_e("%s: secure buffer mapping to non-secure region %d not allowed\n",
+-				__func__, cb->region);
+-			return NULL;
+-		}
+-	} else {
+-		if (is_non_secure_buffer(dbuf)) {
+-			d_vpr_e("%s: non-secure buffer mapping to secure region %d not allowed\n",
+-				__func__, cb->region);
+-			return NULL;
+-		}
+-	}
+-
+-	attach = dma_buf_attach(dbuf, dev);
+-	if (IS_ERR_OR_NULL(attach)) {
+-		rc = PTR_ERR(attach) ? PTR_ERR(attach) : -1;
+-		d_vpr_e("Failed to attach dmabuf, error %d\n", rc);
+-		return NULL;;
+-	}
+-
+-	/*
+-	 * We do not need dma_map function to perform cache operations
+-	 * on the whole buffer size and hence pass skip sync flag.
+-	 */
+-	attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
+-	/*
+-	 * Get the scatterlist for the given attachment
+-	 * Mapping of sg is taken care by map attachment
+-	 */
+-	if (delayed_unmap && !core->capabilities[SKIP_DELAYED_UNMAP].value)
+-		attach->dma_map_attrs |= DMA_ATTR_DELAYED_UNMAP;
+-	if (is_sys_cache_present(core))
+-		attach->dma_map_attrs |= 0UL /*TODO: define DMA_ATTR_IOMMU_USE_UPSTREAM_HINT*/;
+-
++	/* Only import verified host buffers into unprotected context banks.
++	 * Keep the exporter pinned across dma_buf_attach() so that ownership
++	 * cannot change between checking it and acquiring the attachment.
++	 */
++	if (cb->secure || !vidc_host_region(cb->region))
++		return ERR_PTR(-EACCES);
++
++	rc = qcom_camera_eva_pin(dbuf, &region);
++	if (rc) {
++		d_vpr_e("%s: buffer ownership check failed: %d\n", __func__, rc);
++		return ERR_PTR(rc);
++	}
++	if (region != QCOM_CAM_HOST) {
++		qcom_camera_eva_unpin(dbuf);
++		return ERR_PTR(-EACCES);
++	}
++
++	attach = dma_buf_attach(dbuf, dev);
++	qcom_camera_eva_unpin(dbuf);
++	if (IS_ERR(attach))
++		d_vpr_e("%s: attach failed: %ld\n", __func__, PTR_ERR(attach));
+ 	return attach;
+ }
+ 
+@@ -126,81 +112,47 @@
+ static int msm_vidc_memory_alloc_ext(struct msm_vidc_core *core, struct msm_vidc_mem *mem)
+ {
+ 	int rc = 0;
+-	int size = 0;
++	size_t size;
+ 	struct dma_heap *heap;
+-	char *heap_name = NULL;
+-	struct mem_buf_lend_kernel_arg lend_arg;
+-	int vmids[1];
+-	int perms[1];
++	const char *heap_name;
+ 
+ 	if (!mem) {
+ 		d_vpr_e("%s: invalid params\n", __func__);
+ 		return -EINVAL;
+ 	}
+ 
+-	size = ALIGN(mem->size, SZ_4K);
+-
+-	if (mem->secure) {
+-		switch (mem->region) {
+-		case MSM_VIDC_SECURE_PIXEL:
+-			heap_name = "qcom,secure-pixel";
+-			break;
+-		case MSM_VIDC_SECURE_NONPIXEL:
+-			heap_name = "qcom,secure-non-pixel";
+-			break;
+-		case MSM_VIDC_SECURE_BITSTREAM:
+-			heap_name = "qcom,system";
+-			break;
+-		default:
+-			d_vpr_e("invalid secure region : %#x\n", mem->region);
+-			return -EINVAL;
+-		}
+-	} else {
+-		if (core->capabilities[CACHE_OPS_REQUIRED].value)
+-			heap_name = "qcom,system-uncached";
+-		else
+-			heap_name = "qcom,system";
+-	}
++	/* Do not substitute host allocations for protected or lent buffers. */
++	if (mem->secure || !vidc_host_region(mem->region))
++		return -EOPNOTSUPP;
++
++	size = ALIGN((size_t)mem->size, SZ_4K);
++	heap_name = core->capabilities[CACHE_OPS_REQUIRED].value ?
++		"system-uncached" : "qcom,system";
+ 
+ 	heap = dma_heap_find(heap_name);
+ 	if (IS_ERR_OR_NULL(heap)) {
+ 		d_vpr_e("%s: dma heap %s find failed\n", __func__, heap_name);
+-		heap = NULL;
+-		rc = -ENOMEM;
+-		goto error;
++		return IS_ERR(heap) ? PTR_ERR(heap) : -ENODEV;
+ 	}
+ 	mem->dmabuf = dma_heap_buffer_alloc(heap, size, 0, 0);
++	dma_heap_put(heap);
+ 	if (IS_ERR_OR_NULL(mem->dmabuf)) {
+ 		d_vpr_e("%s: dma heap %s alloc failed\n", __func__, heap_name);
+-		mem->dmabuf = NULL;
+-		rc = -ENOMEM;
+-		goto error;
++		rc = IS_ERR(mem->dmabuf) ? PTR_ERR(mem->dmabuf) : -ENOMEM;
++		mem->dmabuf = NULL;
++		return rc;
+ 	}
+ 
+-	if (mem->secure && mem->type == MSM_VIDC_BUF_BIN) {
+-		vmids[0] = VMID_CP_BITSTREAM;
+-		perms[0] = PERM_READ | PERM_WRITE;
+-
+-		lend_arg.nr_acl_entries = ARRAY_SIZE(vmids);
+-		lend_arg.vmids = vmids;
+-		lend_arg.perms = perms;
+-
+-		rc = mem_buf_lend(mem->dmabuf, &lend_arg);
+-		if (rc) {
+-			d_vpr_e("%s: BIN dmabuf %pK LEND failed, rc %d heap %s\n",
+-				__func__, mem->dmabuf, rc, heap_name);
+-			goto error;
+-		}
+-	}
+-
+-	if (mem->map_kernel) {
+-		dma_buf_begin_cpu_access(mem->dmabuf, DMA_BIDIRECTIONAL);
++	if (mem->map_kernel) {
++		rc = dma_buf_begin_cpu_access(mem->dmabuf, DMA_BIDIRECTIONAL);
++		if (rc)
++			goto error;
+ 
+ #if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
+ 		rc = dma_buf_vmap_unlocked(mem->dmabuf, &mem->dmabuf_map);
+ 		if (rc) {
+ 			d_vpr_e("%s: kernel map failed\n", __func__);
+-			rc = -EIO;
++			dma_buf_end_cpu_access(mem->dmabuf, DMA_BIDIRECTIONAL);
+ 			goto error;
+ 		}
+ 		mem->kvaddr = mem->dmabuf_map.vaddr;
+@@ -253,21 +205,8 @@
+ 		goto exit;
+ 	}
+ 
+-	/* reject non-secure mapping request for a secure buffer(or vice versa) */
+-	if (mem->region & MSM_VIDC_NON_SECURE || mem->region & MSM_VIDC_NON_SECURE_BITSTREAM ||
+-	    mem->region & MSM_VIDC_NON_SECURE_PIXEL) {
+-		if (!is_non_secure_buffer(mem->dmabuf)) {
+-			d_vpr_e("%s: secure buffer mapping to non-secure region %d not allowed\n",
+-				__func__, mem->region);
+-			return -EINVAL;
+-		}
+-	} else {
+-		if (is_non_secure_buffer(mem->dmabuf)) {
+-			d_vpr_e("%s: non-secure buffer mapping to secure region %d not allowed\n",
+-				__func__, mem->region);
+-			return -EINVAL;
+-		}
+-	}
++	if (mem->secure || !vidc_host_region(mem->region))
++		return -EOPNOTSUPP;
+ 
+ 	cb = msm_vidc_get_context_bank_for_region(core, mem->region);
+ 	if (!cb || !cb->dev) {
+@@ -445,13 +384,14 @@
+ 	rc = msm_vidc_memory_alloc_ext(core, mem);
+ 	if (rc) {
+ 		d_vpr_e("%s: memory_alloc failed\n", __func__);
+-		return -EINVAL;
++		return rc;
+ 	}
+ 
+ 	rc = msm_vidc_memory_map_ext(core, mem);
+ 	if (rc) {
+ 		d_vpr_e("%s: memory_map failed\n", __func__);
+-		return -EINVAL;
++		msm_vidc_memory_free_ext(core, mem);
++		return rc;
+ 	}
+ 
+ 	return rc;
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_vb2.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_vb2.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_vb2.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_vb2.c
+@@ -71,16 +71,17 @@
+ 	struct msm_vidc_core *core;
+ 	struct msm_vidc_buffer *buf = NULL;
+ 	struct msm_vidc_buffer *ro_buf, *dummy;
++	int rc = -EINVAL;
+ 
+-	if (!vb || !dev || !dbuf || !vb->vb2_queue) {
++	if (!vb || !dev || !dbuf || !vb->vb2_queue || !size || size > dbuf->size) {
+ 		d_vpr_e("%s: invalid params\n", __func__);
+-		return NULL;
++		return ERR_PTR(-EINVAL);
+ 	}
+ 	inst = vb->vb2_queue->drv_priv;
+ 	inst = get_inst_ref(g_core, inst);
+ 	if (!inst) {
+ 		d_vpr_e("%s: invalid inst\n", __func__);
+-		return NULL;
++		return ERR_PTR(-ENODEV);
+ 	}
+ 	core = inst->core;
+ 
+@@ -106,7 +107,10 @@
+ 	}
+ 
+ 	buf->attach = call_mem_op(core, dma_buf_attach, core, dbuf, dev, true);
+-	if (!buf->attach) {
++	if (IS_ERR_OR_NULL(buf->attach)) {
++		rc = IS_ERR(buf->attach) ? PTR_ERR(buf->attach) : -EIO;
++		buf->attach = NULL;
++		buf->dmabuf = NULL;
+ 		i_vpr_e(inst, "failed to attach. %s: %s: idx %2d size %8d\n",
+ 			buf_name(buf->type), buf_region_name(buf->region),
+ 			buf->index, buf->buffer_size);
+@@ -119,7 +123,7 @@
+ 	if (!buf)
+ 		msm_vidc_change_state(inst, MSM_VIDC_ERROR, __func__);
+ 	put_inst(inst);
+-	return buf;
++	return buf ? (void *)buf : ERR_PTR(rc);
+ }
+ #endif
+ 
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_control.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_control.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_control.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_control.c
+@@ -1014,6 +1014,12 @@
+ 		return -EINVAL;
+ 	}
+ 
++	/* Protected allocations require a video-specific VMID lending API.
++	 * Reject before recording the client value or sending an HFI command.
++	 */
++	if (cap_id == SECURE_MODE && ctrl->val)
++		return -EOPNOTSUPP;
++
+ 	/* mark client set flag */
+ 	cap[cap_id].flags |= CAP_FLAG_CLIENT_SET;
+ 
+diff --git a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory.c b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory.c
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_memory.c
+@@ -355,6 +355,36 @@
+ 	return rc;
+ }
+ 
++/* VPU firmware consumes one 32-bit contiguous IOVA, never an SG list. */
++static bool vidc_dma_span_valid(struct msm_vidc_core *core,
++		struct dma_buf_attachment *attach, struct sg_table *table)
++{
++	struct context_bank_info *cb;
++	struct scatterlist *sg;
++	u64 first, next, end;
++	unsigned int i;
++
++	if (!table->sgl || !table->nents || !attach->dmabuf->size)
++		return false;
++	cb = msm_vidc_get_context_bank_for_device(core, attach->dev);
++	if (!cb || cb->dev != attach->dev || cb->secure)
++		return false;
++
++	first = next = sg_dma_address(table->sgl);
++	end = (u64)cb->addr_range.start + cb->addr_range.size;
++	if (!first || !IS_ALIGNED(first, SZ_4K) || first < cb->addr_range.start ||
++	    end > BIT_ULL(32))
++		return false;
++	for_each_sgtable_dma_sg(table, sg, i) {
++		u64 len = sg_dma_len(sg);
++
++		if (!len || sg_dma_address(sg) != next || next >= end || len > end - next)
++			return false;
++		next += len;
++	}
++	return next - first >= attach->dmabuf->size;
++}
++
+ static struct sg_table *msm_vidc_dma_buf_map_attachment(
+ 	struct msm_vidc_core *core, struct dma_buf_attachment *attach)
+ {
+@@ -377,8 +407,8 @@
+ 		d_vpr_e("Failed to map table, error %d\n", rc);
+ 		return NULL;
+ 	}
+-	if (!table->sgl) {
+-		d_vpr_e("%s: sgl is NULL\n", __func__);
++	if (!vidc_dma_span_valid(core, attach, table)) {
++		d_vpr_e("%s: invalid IOVA span on %s\n", __func__, dev_name(attach->dev));
+ 		msm_vidc_dma_buf_unmap_attachment(core, attach, table);
+ 		return NULL;
+ 	}
